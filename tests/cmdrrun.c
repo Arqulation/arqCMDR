@@ -13,6 +13,7 @@
 //   -m N        the SID: 6581 or 8580        -v N        the VIC-II: 1 NTSC, 2 the first NTSC, 3 PAL-N
 //   -r          save and load the state before every frame
 //   -b          only time it
+//   -u HEX      what's in memory here in place of the screen's text
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
 #include "palette.h"
@@ -78,6 +79,7 @@ static void picture(const struct C64* o, const char* name, unsigned frame) {
 }
 
 // The text on the screen, as a file: what a test program has to say
+static int screenAt = -1;  // (-u ADDRESS: this memory in the screen's place)
 static void screen(const struct C64* o, const char* name) {
 	char path[512];
 	snprintf(path, sizeof(path), "%s.txt", name ? name : "screen");
@@ -85,7 +87,7 @@ static void screen(const struct C64* o, const char* name) {
 	if (!f) {
 		return;
 	}
-	unsigned const at = (~o->m.cia[1].pra & 3u) << 14 | (o->m.vic.reg[0x18] & 0xF0u) << 6;
+	unsigned const at = screenAt >= 0 ? (unsigned) screenAt & 0xFC00u : (~o->m.cia[1].pra & 3u) << 14 | (o->m.vic.reg[0x18] & 0xF0u) << 6;
 	for (unsigned n = 0; n < 1000; n++) {
 		unsigned const c = o->m.ram[at + n], plain = c & 0x7F;
 		fputc(plain < 0x20 ? (int) (plain | 0x40) : plain < 0x40 ? (int) plain : plain < 0x60 ? (int) (plain - 0x40 + 'a' - 1) : '#', f);
@@ -124,6 +126,7 @@ int main(int argc, char** argv) {
 		case 's': every = (unsigned) atoi(v); break;
 		case 'o': name = v; break;
 		case 'c': compare = v; break;
+		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
 		case 'v': video = atoi(v) & 3; break;
 		case 'm': sidModel = atoi(v) == 8580 ? SID_8580 : SID_6581; break;
 		case 'w': wave = v; break;

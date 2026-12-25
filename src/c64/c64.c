@@ -364,12 +364,15 @@ static inline void tick(struct C64* o) {
 	m->cpu.irq = (uint8_t) ((m->cpu.irq & ~IRQ_VIC) | (m->vic.irq ? IRQ_VIC : 0));
 }
 
+static inline void c6510Sample(struct M6502* c);
+
 static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	struct C64Machine* const m = &o->m;
 	o->at = a;
 	tick(o);
 	while (__builtin_expect(m->vic.ba, 0)) {
 		m->cpu.held = true;
+		c6510Sample(&m->cpu);  // (it goes on looking at the interrupts while it's held)
 		tick(o);
 	}
 	uint8_t v;
