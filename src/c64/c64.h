@@ -98,6 +98,7 @@ struct C64 {
 	uint8_t* writes[16];
 	const uint8_t* vicReads[4];
 	bool io;
+	int told;                  // what a test program last wrote to D7FF, where they give their result, or -1
 	uint64_t due;              // the first of the times above
 };
 

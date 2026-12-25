@@ -8,6 +8,9 @@
 //   -o NAME     where: NAME-000600.ppm       -w FILE     the sound, as 16-bit samples
 //   -t TEXT     type it once BASIC is ready  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
 //   -h          a hash of every picture and all the sound, for comparing builds
+//   -e          stop when the program writes to D7FF, as test programs do: 0 is a pass
+//   -c FILE     compare the last picture with one from a file (384 x 272 or 247, a color a byte)
+//   -m N        the SID: 6581 or 8580        -v N        the VIC-II: 1 NTSC, 2 the first NTSC, 3 PAL-N
 //   -r          save and load the state before every frame
 //   -b          only time it
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
@@ -75,9 +78,11 @@ static void picture(const struct C64* o, const char* name, unsigned frame) {
 }
 
 int main(int argc, char** argv) {
-	const char *file = NULL, *name = "shot", *type = NULL, *wave = NULL;
+	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
 	unsigned traceAt = 0, traceCount = 0;
+	bool ends = false;
+	int video = C64_PAL, sidModel = SID_6581;
 	bool ntsc = false, hashes = false, replay = false, bench = false;
 	struct { unsigned frame, bits; } pads[64];
 	if (argc < 2) {
@@ -90,8 +95,8 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		char const c = argv[i][1];
-		if (strchr("nhrb", c)) {
-			ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
+		if (strchr("nhrbe", c)) {
+			ends |= c == 'e', ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
 			continue;
 		}
 		const char* const v = ++i < argc ? argv[i] : "";
@@ -99,6 +104,9 @@ int main(int argc, char** argv) {
 		case 'f': frames = (unsigned) atoi(v); break;
 		case 's': every = (unsigned) atoi(v); break;
 		case 'o': name = v; break;
+		case 'c': compare = v; break;
+		case 'v': video = atoi(v) & 3; break;
+		case 'm': sidModel = atoi(v) == 8580 ? SID_8580 : SID_6581; break;
 		case 'w': wave = v; break;
 		case 'd': sscanf(v, "%u:%u", &traceAt, &traceCount); break;
 		case 't': type = v; break;
@@ -116,7 +124,7 @@ int main(int argc, char** argv) {
 	o->roms.basic = rom(argv[1], "basic-901226-01.bin", C64_BASIC_SIZE);
 	o->roms.kernal = rom(argv[1], "kernal-901227-03.bin", C64_KERNAL_SIZE);
 	o->roms.chars = rom(argv[1], "chargen-901225-01.bin", C64_CHARS_SIZE);
-	c64SetVideo(o, ntsc ? C64_NTSC : C64_PAL);
+	c64SetVideo(o, ntsc ? C64_NTSC : (enum C64Video) video);
 	size_t size = 0;
 	uint8_t* const data = file ? load(file, &size) : NULL;
 	struct ArqTape* tape = NULL;
@@ -148,6 +156,7 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 	o->tape = tape;
+	sidSetModel(&o->m.sid, (enum SidModel) sidModel);
 	c64Power(o);
 	FILE* const sound = wave ? fopen(wave, "wb") : NULL;
 	uint64_t h = UINT64_C(0xCBF29CE484222325), samples = 0;
@@ -186,6 +195,10 @@ int main(int argc, char** argv) {
 		}
 		c64Frame(o);
 		samples += o->samples;
+		if (ends && o->told >= 0) {
+			printf("%s %02X after %u frames\n", o->told ? "FAIL" : "PASS", (unsigned) o->told, n);
+			return o->told ? 1 : 0;
+		}
 		if (sound) {
 			fwrite(o->sound, 2, o->samples, sound);
 		}
@@ -196,6 +209,28 @@ int main(int argc, char** argv) {
 		if (!bench && (every ? !(n % every) : n == frames)) {
 			picture(o, name, n);
 		}
+	}
+	if (ends) {
+		printf("NONE, pc %04X%s\n", o->m.cpu.pc, o->m.cpu.jammed ? " (stopped)" : "");
+		return 1;
+	}
+	if (compare) {
+		uint8_t* const want = load(compare, &size);
+		// (Theirs starts at line 16, or 28 on NTSC, 32 dots before the display)
+		unsigned const rows = (unsigned) (size / 384), skip = vic2FirstLine((enum Vic2Model) o->m.vic.model) - (rows == 272 ? 16 : 28);
+		unsigned wrong = 0, first = 0;
+		for (unsigned y = 0; want && y + skip < rows && y < c64Rows(o); y++) {
+			for (unsigned x = 0; x < 384; x++) {
+				if (o->picture[y][x + VIC2_LEFT - 32] != want[(y + skip) * 384 + x] && !wrong++) {
+					first = y << 16 | x;
+				}
+			}
+		}
+		printf("%s, %u dots differ, the first at row %u, dot %u\n", want && !wrong ? "PASS" : "FAIL", wrong, first >> 16, first & 0xFFFF);
+		if (wrong) {
+			picture(o, name, frames);
+		}
+		return wrong != 0;
 	}
 	double const took = (double) (clock() - start) / CLOCKS_PER_SEC;
 	printf("%u frames, %llu samples, pc %04X%s, %.1f times full speed", frames, (unsigned long long) samples, o->m.cpu.pc,

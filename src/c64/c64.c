@@ -292,6 +292,7 @@ static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t
 	case 4: case 5: case 6: case 7:
 		sidSync(o);
 		sidWrite(&m->sid, a, v);
+		o->told = (a & 0xFFF) == 0x7FF ? v : o->told;
 		return;
 	case 8: case 9: case 10: case 11: m->color[a & 0x3FF] = v & 15; return;
 	case 12: case 13: {
@@ -405,6 +406,7 @@ void c64Init(struct C64* o) {
 	memset(o, 0, sizeof(*o));
 	o->cart.type = CART_NONE;
 	o->cart.start = CART_OFF;
+	o->told = -1;
 	o->draw = o->autostart = true;
 }
 

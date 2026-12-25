@@ -86,6 +86,8 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		return false;
 	}
 	memset(c->rom, 0xFF, (size_t) CART_BANKS_MOST * CART_BANK);
+	unsigned said = CART_OFF;
+	bool upper = false;  // it has ROMs of their own at A000
 	c->crc = arqCrc32(data, size);
 	if (size < 0x40 || memcmp(data, "C64 CARTRIDGE   ", 16)) {
 		if (!openPlain(c, data, size)) {
@@ -95,7 +97,7 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 	} else {
 		c->type = (enum CartType) be(data + 0x16, 2);
 		c->subtype = data[0x1A];
-		unsigned const said = (data[0x18] ? CART_EXROM : 0u) | (data[0x19] ? CART_GAME : 0u);
+		said = (data[0x18] ? CART_EXROM : 0u) | (data[0x19] ? CART_GAME : 0u);
 		c->start = (uint8_t) startLines(c->type, said);
 		if (c->start == CART_NONE) {
 			*wrong = "it's on a board that isn't known yet";
@@ -107,6 +109,7 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		size_t at = be(data + 0x10, 4);
 		at = at < 0x40 || at > size ? 0x40 : at;
 		bool any = false;
+		upper = false;
 		while (at + 0x10 <= size && !memcmp(data + at, "CHIP", 4)) {
 			size_t const packet = be(data + at + 4, 4), chip = be(data + at + 0x0E, 2), left = size - at - 0x10;
 			unsigned bank = be(data + at + 0x0A, 2);
@@ -116,6 +119,7 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 			}
 			// (Some files say a ROM is larger than what they have of it)
 			unsigned const address = be(data + at + 0x0C, 2);
+			upper |= address >= 0xA000;
 			size_t const there = chip < left ? chip : left;
 			for (size_t from = 0; from < there;) {
 				size_t part = CART_BANK;
@@ -141,16 +145,17 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		banks *= 2;
 	}
 	c->banks = banks;
-	if (c->type == CART_OCEAN && banks > 32) {
-		c->start = CART_8K;  // (the largest of them has nothing at A000)
+	if (c->type == CART_OCEAN) {
+		// (Two boards share the number: one has nothing at A000, as its file says, but for one with ROMs there)
+		c->start = upper || said == CART_16K ? CART_16K : CART_8K;
 	}
 	if (c->type == CART_PLAIN && c->start == CART_OFF) {
 		// (A file that says its ROM is never seen has that wrong)
-		bool upper = false;
+		bool filled = false;
 		for (unsigned i = 0; i < CART_HALF; i++) {
-			upper |= c->rom[CART_HALF + i] != 0xFF;
+			filled |= c->rom[CART_HALF + i] != 0xFF;
 		}
-		c->start = upper ? CART_16K : CART_8K;
+		c->start = filled ? CART_16K : CART_8K;
 	}
 	c->ultimax = c->start == CART_ULTIMAX;
 	c->watchesLow = c->type == CART_ZAXXON || c->type == CART_FASTLOAD;
