@@ -157,6 +157,10 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		}
 		c->start = filled ? CART_16K : CART_8K;
 	}
+	if (c->type == CART_PLAIN && c->start == CART_ULTIMAX && c->rom[CART_BANK - 4] == 0xFF && c->rom[CART_BANK - 3] == 0xFF) {
+		// (Nor can one be in Ultimax mode with nothing to start from)
+		c->start = CART_8K;
+	}
 	c->ultimax = c->start == CART_ULTIMAX;
 	c->watchesLow = c->type == CART_ZAXXON || c->type == CART_FASTLOAD;
 	return true;
@@ -173,6 +177,7 @@ void cartReset(const struct Cart* c, struct CartState* s) {
 	memset(s, 0, sizeof(*s));
 	s->lines = c->rom ? c->start : CART_OFF;
 	s->charged = 512;
+	s->ramLow = c->type == CART_SNAPSHOT_5;  // (its register is 0 at reset, which is its RAM's to be seen)
 	if (c->type == CART_RGCD && c->subtype == 1) {
 		s->low = (uint8_t) (c->banks - 1);
 	}
@@ -264,7 +269,7 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 		if (!second && !s->off) {
 			unsigned const n = (data >> 2 & 1) | (data >> 3 & 2) | (data >> 3 & 4);
 			bank(c, s, n, n);
-			s->ramLow = data >> 1 & 1;
+			s->ramLow = !(data & 10);
 			s->lines = (uint8_t) ((data & 1 ? CART_GAME : 0) | (data & 2 ? 0 : CART_EXROM));
 			s->lines = data & 8 ? CART_OFF : s->lines;
 			s->off = data >> 3 & 1;
