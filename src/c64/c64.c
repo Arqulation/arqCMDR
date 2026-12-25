@@ -203,11 +203,17 @@ static void sidSync(struct C64* o) {
 
 // --- The VIC-II
 
+// What the CPU has on the bus as the chip runs: the byte it writes, or waits to read
+static uint8_t cpuShows(const struct C64* o) {
+	const uint8_t* const page = o->reads[o->at >> 12 & 15];
+	return o->at & 0x10000 ? (uint8_t) o->at : page ? page[o->at & 0xFFF] : o->m.cpuBus;
+}
+
 #define VIC2_NAME(x) vic##x
 #define VIC2_BUS struct C64
 #define VIC2_RD(o, a) ((o)->vicReads[(a) >> 12 & 3][(a) & 0xFFF])
 #define VIC2_COLOR(o, a) ((o)->m.color[a])
-#define VIC2_CPU(o) ((o)->m.cpuBus)
+#define VIC2_CPU(o) cpuShows(o)
 #define VIC2_ROW(o, row) ((o)->draw ? (o)->picture[row] : NULL)
 #include "vic2.inc"
 
@@ -360,6 +366,7 @@ static inline void tick(struct C64* o) {
 
 static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	struct C64Machine* const m = &o->m;
+	o->at = a;
 	tick(o);
 	while (__builtin_expect(m->vic.ba, 0)) {
 		m->cpu.held = true;
@@ -383,6 +390,7 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 
 static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 	struct C64Machine* const m = &o->m;
+	o->at = 0x10000u | v;
 	tick(o);
 	m->cpuBus = v;
 	uint8_t* const page = o->writes[a >> 12];
