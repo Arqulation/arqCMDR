@@ -1,0 +1,35 @@
+# arqCMDR
+
+An emulator of Commodore's 8-bit computers, for ARM and x86 handhelds and desktops: a libretro core and a standalone
+app. It begins with the Commodore 64, from cartridges, tapes and programs (`docs/ROADMAP.md` has what's still to come:
+disks, and then the other computers).
+
+## System ROMs
+
+These go in the system folder, or in `vice/C64` in it. They're known by their contents, and none is built in. Only
+cartridges made for the Max Machine run without them.
+
+| File | What it is |
+|---|---|
+| `basic-901226-01.bin` | BASIC, 8 KB |
+| `kernal-901227-03.bin` | The KERNAL, 8 KB |
+| `chargen-901225-01.bin` | The characters, 4 KB |
+
+## Building
+
+```sh
+git submodule update --init
+cmake -B build && make -C build
+```
+
+This makes `arq_cmdr_libretro.so`. `-DARQ_CMDR_APP=ON` builds the app too.
+
+## Testing
+
+- `cmdrrun` runs a file without a screen, saves pictures and sound, and prints checksums of them
+  (`tests/cmdrrun.c` lists what it can do).
+- `coretest` drives the libretro core and checks that save states replay exactly.
+
+## Licence
+
+GPL-2.0-or-later. Arqulators lists its own parts' licences.

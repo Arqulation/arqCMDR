@@ -1,0 +1,663 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "c64.h"
+#include "crc32.h"
+#include "files.h"
+#include "keys.h"
+#include "libretro.h"
+#include "options.h"
+#include "osk.h"
+#include "palette.h"
+#include "tapes.h"
+
+#include <file/archive_file.h>
+#include <file/file_path.h>
+#include <lists/string_list.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+static retro_environment_t environ_cb;
+static retro_video_refresh_t video_cb;
+static retro_audio_sample_batch_t audio_batch_cb;
+static retro_input_poll_t input_poll_cb;
+static retro_input_state_t input_state_cb;
+static retro_log_printf_t logger;
+
+static struct C64 c64;
+static bool loaded;
+static char gamePath[4096];
+static uint8_t* program;
+static size_t programSize;
+static uint8_t* roms[3];  // BASIC, the KERNAL and the characters
+static uint16_t colors[16];
+static uint16_t video[VIC2_DOTS * VIC2_ROWS_MOST];
+static bool fastTape;
+// The part of the picture that's shown
+static unsigned showX, showY, showWidth, showHeight;
+
+// --- The options
+
+// A button can also push the stick up, which many games jump with
+enum { PUSH_UP = C64_KEY_RESTORE + 1 };
+
+// The machine's keys as the options name them
+static const struct KeysName keyNames[] = {
+	{ "Space", C64_KEY_SPACE }, { "Return", C64_KEY_RETURN }, { "Joystick Up", PUSH_UP }, { "Run/Stop", C64_KEY_STOP }, { "F1", C64_KEY_F1 },
+	{ "F3", C64_KEY_F3 }, { "F5", C64_KEY_F5 }, { "F7", C64_KEY_F7 }, { "Commodore", C64_KEY_COMMODORE }, { "Control", C64_KEY_CONTROL },
+	{ "Shift", C64_KEY_LEFT_SHIFT }, { "Right Shift", C64_KEY_RIGHT_SHIFT }, { "Restore", C64_KEY_RESTORE }, { "Left Arrow", C64_KEY_LEFT_ARROW },
+	{ "Up Arrow", C64_KEY_UP_ARROW }, { "Home", C64_KEY_HOME }, { "Delete", C64_KEY_DELETE }, { "Cursor Down", C64_KEY_DOWN },
+	{ "Cursor Right", C64_KEY_RIGHT }, { "0", C64_KEY_0 }, { "1", C64_KEY_1 }, { "2", C64_KEY_2 }, { "3", C64_KEY_3 }, { "4", C64_KEY_4 },
+	{ "5", C64_KEY_5 }, { "6", C64_KEY_6 }, { "7", C64_KEY_7 }, { "8", C64_KEY_8 }, { "9", C64_KEY_9 }, { "A", C64_KEY_A }, { "B", C64_KEY_B },
+	{ "C", C64_KEY_C }, { "D", C64_KEY_D }, { "E", C64_KEY_E }, { "F", C64_KEY_F }, { "G", C64_KEY_G }, { "H", C64_KEY_H }, { "I", C64_KEY_I },
+	{ "J", C64_KEY_J }, { "K", C64_KEY_K }, { "L", C64_KEY_L }, { "M", C64_KEY_M }, { "N", C64_KEY_N }, { "O", C64_KEY_O }, { "P", C64_KEY_P },
+	{ "Q", C64_KEY_Q }, { "R", C64_KEY_R }, { "S", C64_KEY_S }, { "T", C64_KEY_T }, { "U", C64_KEY_U }, { "V", C64_KEY_V }, { "W", C64_KEY_W },
+	{ "X", C64_KEY_X }, { "Y", C64_KEY_Y }, { "Z", C64_KEY_Z }, { "Plus", C64_KEY_PLUS }, { "Minus", C64_KEY_MINUS }, { NULL, -1 },
+};
+#define KEY_OPTION(key, button, first) { "arq_cmdr_key_" key, button " Button's Key", button " Button", \
+	"The key this button of controller 1 presses.", NULL, "input_keys", { { NULL, NULL } }, first }
+#define SWITCH_VALUES { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }
+
+static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_cmdr_region", "Region", NULL,
+		"Auto: NTSC for a game whose name says it was sold in the USA and not Europe, or whose tape says so, else PAL. "
+		"PAL: 50 frames a second. NTSC: 60 a second. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { "ntsc_old", "Early NTSC (60 Hz)" }, { NULL, NULL } }, "auto" },
+	{ "arq_cmdr_borders", "Borders", NULL,
+		"How much of the border round the picture shows. Some games draw in it.",
+		NULL, "video", { { "full", "Full" }, { "small", "Small" }, { "none", "None" }, { NULL, NULL } }, "small" },
+	{ "arq_cmdr_sid", "Sound Chip", NULL,
+		"6581: the first C64s', with a darker filter, which plays recorded sounds loudly. 8580: the later ones', "
+		"with a cleaner sound.",
+		NULL, "audio", { { "6581", "6581" }, { "8580", "8580" }, { NULL, NULL } }, "6581" },
+	{ "arq_cmdr_port", "Joystick Port", NULL,
+		"The port controller 1 is in; controller 2 is in the other. Auto: port 2, which most games use. If a game doesn't "
+		"answer, try port 1.",
+		NULL, "input", { { "auto", "Auto" }, { "1", "Port 1" }, { "2", "Port 2" }, { NULL, NULL } }, "auto" },
+	{ "arq_cmdr_osk", "On-Screen Keyboard", NULL,
+		"Select opens a keyboard over the picture. A presses a key, Y holds one down until it's pressed again.",
+		NULL, "input", SWITCH_VALUES, "enabled" },
+	KEY_OPTION("b", "B", "Space"),
+	KEY_OPTION("start", "Start", "F1"),
+	KEY_OPTION("x", "X", "Return"),
+	KEY_OPTION("y", "Y", "Joystick Up"),
+	KEY_OPTION("l", "L", "F3"),
+	KEY_OPTION("r", "R", "F5"),
+	KEY_OPTION("l2", "L2", "F7"),
+	KEY_OPTION("r2", "R2", "Run/Stop"),
+	KEY_OPTION("l3", "L3", "Y"),
+	KEY_OPTION("r3", "R3", "N"),
+	{ "arq_cmdr_autostart", "Start Tapes and Programs", NULL,
+		"Types the commands that load and run a tape once BASIC is ready. Off: type them yourself. Applies on Restart.",
+		NULL, "media", SWITCH_VALUES, "enabled" },
+	{ "arq_cmdr_tape_loading", "Tape Loading", NULL,
+		"Fast: the computer runs many times faster while the tape plays. Real Time: as long as the tape took.",
+		NULL, "media", { { "fast", "Fast" }, { "real", "Real Time" }, { NULL, NULL } }, "fast" },
+	{ "arq_cmdr_voice_1", "Voice 1", NULL, "The sound chip's first voice.", NULL, "advanced", SWITCH_VALUES, "enabled" },
+	{ "arq_cmdr_voice_2", "Voice 2", NULL, "The sound chip's second voice.", NULL, "advanced", SWITCH_VALUES, "enabled" },
+	{ "arq_cmdr_voice_3", "Voice 3", NULL, "The sound chip's third voice.", NULL, "advanced", SWITCH_VALUES, "enabled" },
+	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
+};
+
+static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "The computer's region." },
+	{ "video", "Video", "The picture's borders." },
+	{ "audio", "Audio", "The sound chip." },
+	{ "input", "Input", "The joysticks and the on-screen keyboard." },
+	{ "input_keys", "Input: Keys", "The keys controller 1's other buttons press." },
+	{ "media", "Media and Saves", "Tapes and programs." },
+	{ "advanced", "Advanced", "Switches to mute the sound chip's voices, for ripping music." },
+	{ NULL, NULL, NULL },
+};
+static struct retro_core_options_v2 options = { categories, optionDefinitions };
+
+// The pad's buttons with a key of their own
+static const struct {
+	unsigned id;
+	const char* option;
+	int key;  // until the player picks another
+} buttons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_B, "arq_cmdr_key_b", C64_KEY_SPACE },
+	{ RETRO_DEVICE_ID_JOYPAD_START, "arq_cmdr_key_start", C64_KEY_F1 },
+	{ RETRO_DEVICE_ID_JOYPAD_X, "arq_cmdr_key_x", C64_KEY_RETURN },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, "arq_cmdr_key_y", PUSH_UP },
+	{ RETRO_DEVICE_ID_JOYPAD_L, "arq_cmdr_key_l", C64_KEY_F3 },
+	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_cmdr_key_r", C64_KEY_F5 },
+	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_cmdr_key_l2", C64_KEY_F7 },
+	{ RETRO_DEVICE_ID_JOYPAD_R2, "arq_cmdr_key_r2", C64_KEY_STOP },
+	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_cmdr_key_l3", C64_KEY_Y },
+	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_cmdr_key_r3", C64_KEY_N },
+};
+enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
+static int buttonKeys[BUTTONS];
+static bool oskWanted = true;
+static unsigned firstPort = 1;  // where controller 1 is, from 0
+
+// The keyboard on the screen, laid out as the C64's own, with the function keys along the top
+#define K(label, row, x, width, key) { label, row, x, width, 0, C64_KEY_##key }
+static const struct OskKey keyboardKeys[] = {
+	K("F1", 0, 0, 3, F1), K("F3", 0, 3, 3, F3), K("F5", 0, 6, 3, F5), K("F7", 0, 9, 3, F7), K("STOP", 0, 13, 4, STOP),
+	K("REST", 0, 17, 4, RESTORE), K("HOME", 0, 21, 4, HOME), K("DEL", 0, 25, 4, DELETE),
+	K("{", 1, 0, 2, LEFT_ARROW), K("1", 1, 2, 2, 1), K("2", 1, 4, 2, 2), K("3", 1, 6, 2, 3), K("4", 1, 8, 2, 4), K("5", 1, 10, 2, 5),
+	K("6", 1, 12, 2, 6), K("7", 1, 14, 2, 7), K("8", 1, 16, 2, 8), K("9", 1, 18, 2, 9), K("0", 1, 20, 2, 0), K("+", 1, 22, 2, PLUS),
+	K("-", 1, 24, 2, MINUS), K("GBP", 1, 26, 3, POUND),
+	K("CTRL", 2, 0, 3, CONTROL), K("Q", 2, 3, 2, Q), K("W", 2, 5, 2, W), K("E", 2, 7, 2, E), K("R", 2, 9, 2, R), K("T", 2, 11, 2, T),
+	K("Y", 2, 13, 2, Y), K("U", 2, 15, 2, U), K("I", 2, 17, 2, I), K("O", 2, 19, 2, O), K("P", 2, 21, 2, P), K("@", 2, 23, 2, AT),
+	K("*", 2, 25, 2, ASTERISK), K("^", 2, 27, 2, UP_ARROW),
+	K("SHIFT", 3, 0, 4, LEFT_SHIFT), K("A", 3, 4, 2, A), K("S", 3, 6, 2, S), K("D", 3, 8, 2, D), K("F", 3, 10, 2, F), K("G", 3, 12, 2, G),
+	K("H", 3, 14, 2, H), K("J", 3, 16, 2, J), K("K", 3, 18, 2, K), K("L", 3, 20, 2, L), K(":", 3, 22, 2, COLON), K(";", 3, 24, 2, SEMICOLON),
+	K("=", 3, 26, 2, EQUALS),
+	K("C=", 4, 0, 3, COMMODORE), K("Z", 4, 3, 2, Z), K("X", 4, 5, 2, X), K("C", 4, 7, 2, C), K("V", 4, 9, 2, V), K("B", 4, 11, 2, B),
+	K("N", 4, 13, 2, N), K("M", 4, 15, 2, M), K(",", 4, 17, 2, COMMA), K(".", 4, 19, 2, PERIOD), K("/", 4, 21, 2, SLASH),
+	K("RETURN", 4, 23, 6, RETURN),
+	K("SHIFT", 5, 0, 5, RIGHT_SHIFT), K("SPACE", 5, 5, 14, SPACE), K("CRSR ~", 5, 19, 5, DOWN), K("CRSR }", 5, 24, 5, RIGHT),
+};
+#undef K
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
+
+static void giveDescriptors(void) {
+	static const struct OskPage* const pages[] = { &keyboardPage };
+	oskUse(pages, loaded && oskWanted ? 1 : 0);
+	static struct retro_input_descriptor d[2 * 5 + BUTTONS + 2];
+	static char names[BUTTONS][24];
+	static const struct {
+		unsigned id;
+		const char* name;
+	} stick[5] = {
+		{ RETRO_DEVICE_ID_JOYPAD_UP, "Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, "Down" }, { RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" },
+		{ RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" }, { RETRO_DEVICE_ID_JOYPAD_A, "Fire" },
+	};
+	unsigned n = 0;
+	for (unsigned port = 0; port < 2; port++) {
+		for (int i = 0; i < 5; i++) {
+			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id, stick[i].name };
+		}
+	}
+	for (int i = 0; i < BUTTONS; i++) {
+		for (const struct KeysName* k = keyNames; k->name; k++) {
+			if (k->key == buttonKeys[i]) {
+				snprintf(names[i], sizeof(names[i]), k->key == PUSH_UP ? "%s" : "Key: %s", k->name);
+				d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, names[i] };
+			}
+		}
+	}
+	if (oskHas()) {
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "On-Screen Keyboard" };
+	}
+	d[n] = (struct retro_input_descriptor) { 0 };
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
+}
+
+// The part of the picture the Borders option shows
+static bool setShown(void) {
+	unsigned const top = vic2Top((enum Vic2Model) c64.m.vic.model), rows = c64Rows(&c64);
+	unsigned const side = optionIs(environ_cb, "arq_cmdr_borders", "none") ? 0 : optionIs(environ_cb, "arq_cmdr_borders", "full") ? 32 : 16;
+	unsigned const above = side == 32 ? top : side < top ? side : top, most = rows - top - 200, below = side == 32 ? most : side < most ? side : most;
+	unsigned const x = VIC2_LEFT - side, y = top - above, width = 320 + 2 * side, height = 200 + above + below;
+	bool const changed = x != showX || y != showY || width != showWidth || height != showHeight;
+	showX = x, showY = y, showWidth = width, showHeight = height;
+	return changed;
+}
+
+static void setGeometry(void);
+
+static void readOptions(void) {
+	optionsRefresh(environ_cb);
+	if (loaded && setShown()) {
+		setGeometry();
+	}
+	sidSetModel(&c64.m.sid, optionIs(environ_cb, "arq_cmdr_sid", "8580") ? SID_8580 : SID_6581);
+	static const char* const voices[] = { "arq_cmdr_voice_1", "arq_cmdr_voice_2", "arq_cmdr_voice_3" };
+	c64.m.sid.muted = 0;
+	for (int i = 0; i < 3; i++) {
+		c64.m.sid.muted |= (uint8_t) (optionIs(environ_cb, voices[i], "disabled") ? 1 << i : 0);
+	}
+	fastTape = !optionIs(environ_cb, "arq_cmdr_tape_loading", "real");
+	firstPort = optionIs(environ_cb, "arq_cmdr_port", "1") ? 0 : 1;
+	oskWanted = !optionIs(environ_cb, "arq_cmdr_osk", "disabled");
+	for (int i = 0; i < BUTTONS; i++) {
+		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
+	}
+	if (loaded) {
+		giveDescriptors();
+	}
+}
+
+// --- The frontend
+
+#define CARTRIDGES "crt|bin"
+#define PROGRAMS "prg"
+#define TAPES "tap"
+#define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|m3u"
+
+void retro_set_environment(retro_environment_t cb) {
+	environ_cb = cb;
+	static const struct retro_controller_description pads[] = { { "Joystick", RETRO_DEVICE_JOYPAD } };
+	static const struct retro_controller_info info[] = { { pads, 1 }, { pads, 1 }, { NULL, 0 } };
+	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
+	arqVfsSetup(cb);
+	keysOptions(optionDefinitions, "arq_cmdr_key_", keyNames);
+	optionsGive(cb, &options);
+	struct retro_log_callback log;
+	logger = cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : NULL;
+}
+
+void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
+void retro_set_audio_sample(retro_audio_sample_t cb) { (void) cb; }
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
+void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
+void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+void retro_init(void) {}
+void retro_deinit(void) {}
+unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+void retro_set_controller_port_device(unsigned port, unsigned device) { (void) port, (void) device; }
+
+void retro_get_system_info(struct retro_system_info* info) {
+	memset(info, 0, sizeof(*info));
+	info->library_name = "arqCMDR";
+	info->library_version = "0.1";
+	info->valid_extensions = GAME_FILES;
+	info->need_fullpath = false;
+	info->block_extract = false;
+}
+
+static void getGeometry(struct retro_game_geometry* g) {
+	memset(g, 0, sizeof(*g));
+	g->base_width = showWidth;
+	g->base_height = showHeight;
+	g->max_width = VIC2_DOTS;
+	g->max_height = VIC2_ROWS_MOST;
+	// A dot is an eighth of a cycle; 7.375 and 6.136 MHz are square ones on 50 and 60 Hz televisions
+	double const dot = (c64.video == C64_PAL || c64.video == C64_PAL_N ? 7375000.0 : 135000000.0 / 22.0) / (8.0 * c64Hz(&c64));
+	g->aspect_ratio = (float) (g->base_width * dot / g->base_height);
+}
+
+static void setGeometry(void) {
+	struct retro_game_geometry g;
+	getGeometry(&g);
+	environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
+}
+
+void retro_get_system_av_info(struct retro_system_av_info* info) {
+	memset(info, 0, sizeof(*info));
+	getGeometry(&info->geometry);
+	info->timing.fps = c64FrameHz(&c64);
+	info->timing.sample_rate = c64SoundHz(&c64);
+}
+
+unsigned retro_get_region(void) {
+	return c64.video == C64_PAL || c64.video == C64_PAL_N ? RETRO_REGION_PAL : RETRO_REGION_NTSC;
+}
+
+// --- Input
+
+static bool keysDown[C64_KEY_RESTORE + 1];
+
+static void press(int key) {
+	if (key >= 0 && key <= C64_KEY_RESTORE) {
+		keysDown[key] = true;
+	}
+}
+
+static void pressOsk(const struct OskKey* key) {
+	press((int) key->code);
+}
+
+// The player's keyboard: each key where it is on the C64's, but for the signs that have a key of their own
+static const struct KeysHeld heldKeys[] = {
+	{ RETROK_a, C64_KEY_A, -1 }, { RETROK_b, C64_KEY_B, -1 }, { RETROK_c, C64_KEY_C, -1 }, { RETROK_d, C64_KEY_D, -1 },
+	{ RETROK_e, C64_KEY_E, -1 }, { RETROK_f, C64_KEY_F, -1 }, { RETROK_g, C64_KEY_G, -1 }, { RETROK_h, C64_KEY_H, -1 },
+	{ RETROK_i, C64_KEY_I, -1 }, { RETROK_j, C64_KEY_J, -1 }, { RETROK_k, C64_KEY_K, -1 }, { RETROK_l, C64_KEY_L, -1 },
+	{ RETROK_m, C64_KEY_M, -1 }, { RETROK_n, C64_KEY_N, -1 }, { RETROK_o, C64_KEY_O, -1 }, { RETROK_p, C64_KEY_P, -1 },
+	{ RETROK_q, C64_KEY_Q, -1 }, { RETROK_r, C64_KEY_R, -1 }, { RETROK_s, C64_KEY_S, -1 }, { RETROK_t, C64_KEY_T, -1 },
+	{ RETROK_u, C64_KEY_U, -1 }, { RETROK_v, C64_KEY_V, -1 }, { RETROK_w, C64_KEY_W, -1 }, { RETROK_x, C64_KEY_X, -1 },
+	{ RETROK_y, C64_KEY_Y, -1 }, { RETROK_z, C64_KEY_Z, -1 }, { RETROK_0, C64_KEY_0, -1 }, { RETROK_1, C64_KEY_1, -1 },
+	{ RETROK_2, C64_KEY_2, -1 }, { RETROK_3, C64_KEY_3, -1 }, { RETROK_4, C64_KEY_4, -1 }, { RETROK_5, C64_KEY_5, -1 },
+	{ RETROK_6, C64_KEY_6, -1 }, { RETROK_7, C64_KEY_7, -1 }, { RETROK_8, C64_KEY_8, -1 }, { RETROK_9, C64_KEY_9, -1 },
+	{ RETROK_BACKQUOTE, C64_KEY_LEFT_ARROW, -1 }, { RETROK_MINUS, C64_KEY_PLUS, -1 }, { RETROK_EQUALS, C64_KEY_MINUS, -1 },
+	{ RETROK_INSERT, C64_KEY_POUND, -1 }, { RETROK_HOME, C64_KEY_HOME, -1 }, { RETROK_BACKSPACE, C64_KEY_DELETE, -1 },
+	{ RETROK_DELETE, C64_KEY_DELETE, -1 }, { RETROK_LEFTBRACKET, C64_KEY_AT, -1 }, { RETROK_RIGHTBRACKET, C64_KEY_ASTERISK, -1 },
+	{ RETROK_BACKSLASH, C64_KEY_EQUALS, -1 }, { RETROK_END, C64_KEY_UP_ARROW, -1 }, { RETROK_SEMICOLON, C64_KEY_COLON, -1 },
+	{ RETROK_QUOTE, C64_KEY_SEMICOLON, -1 }, { RETROK_COMMA, C64_KEY_COMMA, -1 }, { RETROK_PERIOD, C64_KEY_PERIOD, -1 },
+	{ RETROK_SLASH, C64_KEY_SLASH, -1 }, { RETROK_RETURN, C64_KEY_RETURN, -1 }, { RETROK_KP_ENTER, C64_KEY_RETURN, -1 },
+	{ RETROK_SPACE, C64_KEY_SPACE, -1 }, { RETROK_LSHIFT, C64_KEY_LEFT_SHIFT, -1 }, { RETROK_RSHIFT, C64_KEY_RIGHT_SHIFT, -1 },
+	{ RETROK_TAB, C64_KEY_CONTROL, -1 }, { RETROK_LCTRL, C64_KEY_COMMODORE, -1 }, { RETROK_ESCAPE, C64_KEY_STOP, -1 },
+	{ RETROK_PAGEUP, C64_KEY_RESTORE, -1 }, { RETROK_F1, C64_KEY_F1, -1 }, { RETROK_F2, C64_KEY_F1, C64_KEY_LEFT_SHIFT },
+	{ RETROK_F3, C64_KEY_F3, -1 }, { RETROK_F4, C64_KEY_F3, C64_KEY_LEFT_SHIFT }, { RETROK_F5, C64_KEY_F5, -1 },
+	{ RETROK_F6, C64_KEY_F5, C64_KEY_LEFT_SHIFT }, { RETROK_F7, C64_KEY_F7, -1 }, { RETROK_F8, C64_KEY_F7, C64_KEY_LEFT_SHIFT },
+	{ RETROK_DOWN, C64_KEY_DOWN, -1 }, { RETROK_UP, C64_KEY_DOWN, C64_KEY_RIGHT_SHIFT }, { RETROK_RIGHT, C64_KEY_RIGHT, -1 },
+	{ RETROK_LEFT, C64_KEY_RIGHT, C64_KEY_RIGHT_SHIFT }, { RETROK_UNKNOWN, -1, -1 },
+};
+
+static void readInput(void) {
+	static const struct {
+		unsigned id;
+		uint8_t line;
+	} stick[5] = {
+		{ RETRO_DEVICE_ID_JOYPAD_UP, C64_UP }, { RETRO_DEVICE_ID_JOYPAD_DOWN, C64_DOWN }, { RETRO_DEVICE_ID_JOYPAD_LEFT, C64_LEFT },
+		{ RETRO_DEVICE_ID_JOYPAD_RIGHT, C64_RIGHT }, { RETRO_DEVICE_ID_JOYPAD_A, C64_FIRE },
+	};
+	memset(keysDown, 0, sizeof(keysDown));
+	keysRead(input_state_cb, heldKeys, press);
+	bool pads[2][16];
+	for (unsigned port = 0; port < 2; port++) {
+		for (unsigned id = 0; id < 16; id++) {
+			pads[port][id] = input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id);
+		}
+	}
+	if (oskHas()) {
+		const bool* const p = pads[0];
+		unsigned held = p[RETRO_DEVICE_ID_JOYPAD_SELECT] ? OSK_TOGGLE | OSK_HOLDING : 0u;
+		if (oskTakesPad()) {
+			held |= (p[RETRO_DEVICE_ID_JOYPAD_UP] ? OSK_UP : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_DOWN] ? OSK_DOWN : 0u) |
+				(p[RETRO_DEVICE_ID_JOYPAD_LEFT] ? OSK_LEFT : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_RIGHT] ? OSK_RIGHT : 0u) |
+				(p[RETRO_DEVICE_ID_JOYPAD_A] || p[RETRO_DEVICE_ID_JOYPAD_B] ? OSK_PRESS : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_Y] ? OSK_LATCH : 0u);
+		}
+		oskUpdate(held);
+		oskForEachDown(pressOsk);
+	}
+	if (oskTakesPad()) {
+		memset(pads[0], 0, sizeof(pads[0]));
+	}
+	uint8_t lines[2] = { 0, 0 };
+	for (unsigned port = 0; port < 2; port++) {
+		for (int i = 0; i < 5; i++) {
+			lines[port] |= pads[port][stick[i].id] ? stick[i].line : 0;
+		}
+	}
+	for (int i = 0; i < BUTTONS; i++) {
+		if (pads[0][buttons[i].id]) {
+			lines[0] |= buttonKeys[i] == PUSH_UP ? C64_UP : 0;
+			press(buttonKeys[i]);
+		}
+	}
+	for (int key = 0; key <= C64_KEY_RESTORE; key++) {
+		c64Key(&c64, (enum C64Key) key, keysDown[key]);
+	}
+	c64Pads(&c64, lines[firstPort ? 1 : 0], lines[firstPort ? 0 : 1]);
+}
+
+// Frames run for each one shown while a tape plays, with Tape Loading on Fast
+enum { FAST_FRAMES = 12 };
+
+void retro_run(void) {
+	input_poll_cb();
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		readOptions();
+	}
+	readInput();
+	int av = RETRO_AV_ENABLE_VIDEO;
+	bool dupe = false;
+	bool const hidden = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
+		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
+	for (int i = 1; i < FAST_FRAMES && fastTape && c64TapeRuns(&c64); i++) {
+		c64.draw = false;
+		c64Frame(&c64);
+	}
+	c64.draw = !hidden;
+	c64Frame(&c64);
+	static int16_t sound[2 * C64_SOUND_MOST];
+	for (size_t i = 0; i < c64.samples; i++) {
+		sound[2 * i] = sound[2 * i + 1] = c64.sound[i];
+	}
+	audio_batch_cb(sound, c64.samples);
+	if (hidden) {
+		video_cb(NULL, showWidth, showHeight, showWidth * sizeof(uint16_t));
+		return;
+	}
+	for (unsigned y = 0; y < showHeight; y++) {
+		const uint8_t* const in = c64.picture[y + showY] + showX;
+		uint16_t* const out = video + y * showWidth;
+		for (unsigned x = 0; x < showWidth; x++) {
+			out[x] = colors[in[x] & 15];
+		}
+	}
+	oskDraw(video, showWidth, showWidth, showHeight);
+	video_cb(video, showWidth, showHeight, showWidth * sizeof(uint16_t));
+}
+
+void retro_cheat_reset(void) {}
+void retro_cheat_set(unsigned index, bool enabled, const char* code) { (void) index, (void) enabled, (void) code; }
+
+// --- Loading
+
+// The computer's ROMs, by the names emulators give them, in the system folder or one of these in it; the CRC-32 tells
+// that each is what its name says
+static const struct {
+	const char* what;
+	size_t size;
+	struct {
+		const char* name;
+		uint32_t crc;
+	} files[5];
+} romFiles[3] = {
+	{ "BASIC (basic-901226-01.bin)", C64_BASIC_SIZE,
+		{ { "basic-901226-01.bin", 0xF833D117 }, { "basic.901226-01.bin", 0xF833D117 }, { "901226-01.u3", 0xF833D117 }, { "basic", 0xF833D117 }, { NULL, 0 } } },
+	{ "the KERNAL (kernal-901227-03.bin)", C64_KERNAL_SIZE,
+		{ { "kernal-901227-03.bin", 0xDBE3E7C7 }, { "kernal.901227-03.bin", 0xDBE3E7C7 }, { "901227-03.u4", 0xDBE3E7C7 }, { "kernal", 0xDBE3E7C7 }, { NULL, 0 } } },
+	{ "the characters (chargen-901225-01.bin)", C64_CHARS_SIZE,
+		{ { "chargen-901225-01.bin", 0xEC4272EE }, { "characters.901225-01.bin", 0xEC4272EE }, { "901225-01.u5", 0xEC4272EE }, { "chargen", 0xEC4272EE }, { NULL, 0 } } },
+};
+
+static uint8_t* loadRom(int which) {
+	static const char* const folders[] = { "", "vice/C64/", "c64/", "C64/", "arqcmdr/" };
+	for (size_t f = 0; f < sizeof(folders) / sizeof(*folders); f++) {
+		for (int i = 0; romFiles[which].files[i].name; i++) {
+			char path[128];
+			snprintf(path, sizeof(path), "%s%s", folders[f], romFiles[which].files[i].name);
+			size_t size = 0;
+			uint8_t* const rom = arqSystemFile(environ_cb, path, &size);
+			if (rom && size == romFiles[which].size && arqCrc32(rom, size) == romFiles[which].files[i].crc) {
+				return rom;
+			}
+			free(rom);
+		}
+	}
+	return NULL;
+}
+
+static void loadRoms(void) {
+	for (int i = 0; i < 3; i++) {
+		free(roms[i]);
+		roms[i] = loadRom(i);
+	}
+	c64.roms = (struct C64Roms) { roms[0], roms[1], roms[2] };
+}
+
+static bool nameHas(const char* word) {
+	const char* const slash = strrchr(gamePath, '/');
+	return strstr(slash ? slash + 1 : gamePath, word) != NULL;
+}
+
+// The video chip, by the option, the tape or the game's name (No-Intro's, with where it was sold in brackets)
+static void setVideo(void) {
+	const char* const region = optionValue(environ_cb, "arq_cmdr_region");
+	const struct ArqTape* const tape = tapesIn();
+	enum C64Video video = nameHas("USA") && !nameHas("Europe") && !nameHas("World") ? C64_NTSC : C64_PAL;
+	if (tape && tape->video < 4) {
+		static const uint8_t videos[4] = { C64_PAL, C64_NTSC, C64_NTSC_OLD, C64_PAL_N };
+		video = tape->video ? (enum C64Video) videos[tape->video] : video;
+	}
+	video = region && !strcmp(region, "pal") ? C64_PAL : region && !strcmp(region, "ntsc") ? C64_NTSC : region && !strcmp(region, "ntsc_old") ? C64_NTSC_OLD : video;
+	c64SetVideo(&c64, video);
+	c64.autostart = !optionIs(environ_cb, "arq_cmdr_autostart", "disabled");
+}
+
+// The game, from memory, a file or the first in an archive
+static uint8_t* readGame(const struct retro_game_info* game, size_t* size) {
+	if (game->path && path_is_compressed_file(game->path) && !strchr(game->path, '#')) {
+		struct string_list* const games = file_archive_get_file_list(game->path, CARTRIDGES "|" PROGRAMS);
+		void* data = NULL;
+		int64_t length = 0;
+		if (games && games->size) {
+			char inner[4096 + 256];
+			snprintf(inner, sizeof(inner), "%s#%s", game->path, games->elems[0].data);
+			snprintf(gamePath, sizeof(gamePath), "%s", games->elems[0].data);
+			if (!file_archive_compressed_read(inner, &data, NULL, &length) || length <= 0) {
+				free(data);
+				data = NULL;
+			}
+		}
+		string_list_free(games);
+		*size = data ? (size_t) length : 0;
+		return data;
+	}
+	if (game->data && game->size) {
+		uint8_t* const copy = malloc(game->size);
+		if (copy) {
+			memcpy(copy, game->data, game->size);
+			*size = game->size;
+		}
+		return copy;
+	}
+	return game->path ? arqReadFile(game->path, size) : NULL;
+}
+
+static void insertTape(struct ArqTape* tape) {
+	c64Tape(&c64, tape);
+}
+
+static void unload(void) {
+	c64.tape = NULL;
+	tapesClose();
+	cartClose(&c64.cart);
+	free(program);
+	program = NULL;
+	c64.program = NULL;
+	for (int i = 0; i < 3; i++) {
+		free(roms[i]);
+		roms[i] = NULL;
+	}
+	c64.roms = (struct C64Roms) { NULL, NULL, NULL };
+	loaded = false;
+	oskUse(NULL, 0);
+}
+
+bool retro_load_game(const struct retro_game_info* game) {
+	if (!game) {
+		return false;
+	}
+	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+		return false;
+	}
+	uint32_t palette[16];
+	paletteVic2(palette);
+	for (int i = 0; i < 16; i++) {
+		colors[i] = (uint16_t) ((palette[i] >> 19 & 31) << 11 | (palette[i] >> 10 & 63) << 5 | (palette[i] >> 3 & 31));
+	}
+	c64Init(&c64);
+	snprintf(gamePath, sizeof(gamePath), "%s", game->path ? game->path : "");
+	loadRoms();
+	static struct TapesGame const tapes = { .extensions = TAPES, .others = CARTRIDGES "|" PROGRAMS, .insert = insertTape };
+	bool const onTape = tapesOpen(environ_cb, game, &tapes);
+	if (!onTape) {
+		size_t size = 0;
+		uint8_t* const data = readGame(game, &size);
+		const char* const dot = strrchr(gamePath, '.');
+		const char* wrong = "the game couldn't be read";
+		bool const isProgram = dot && !strcasecmp(dot, ".prg") && size > 2;
+		if (data && isProgram) {
+			program = data;
+			programSize = size;
+			c64.program = program, c64.programSize = programSize;
+		} else if (!data || !cartOpen(&c64.cart, data, size, &wrong)) {
+			free(data);
+			unload();
+			arqLoadError(environ_cb, logger, "arqCMDR", "%s", wrong);
+			return false;
+		} else {
+			free(data);
+		}
+	}
+	if (!c64Runs(&c64)) {
+		int missing = 0;
+		while (missing < 2 && roms[missing]) {
+			missing++;
+		}
+		unload();
+		arqLoadError(environ_cb, logger, "arqCMDR", "the system folder has no %s, which this game needs", romFiles[missing].what);
+		return false;
+	}
+	setVideo();
+	c64Power(&c64);
+	loaded = true;
+	readOptions();
+	setShown();
+	giveDescriptors();
+	if (logger) {
+		logger(RETRO_LOG_INFO, "arqCMDR: C64, %s, %s\n", onTape ? "tape" : program ? "program" : "cartridge", retro_get_region() == RETRO_REGION_PAL ? "50 Hz" : "60 Hz");
+	}
+	return true;
+}
+
+bool retro_load_game_special(unsigned type, const struct retro_game_info* info, size_t num) {
+	(void) type, (void) info, (void) num;
+	return false;
+}
+
+void retro_unload_game(void) {
+	unload();
+}
+
+void retro_reset(void) {
+	enum C64Video const was = c64.video;
+	setVideo();
+	c64Power(&c64);
+	readOptions();
+	if (c64.video != was) {
+		setShown();
+		struct retro_system_av_info info;
+		retro_get_system_av_info(&info);
+		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
+	}
+}
+
+// --- Save states: the machine's own, the keyboard's on the screen and which tape is in
+
+enum { STATE_VERSION = 1, STATE_HEAD = 8 };
+
+size_t retro_serialize_size(void) {
+	return loaded ? STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE + 1 : 0;
+}
+
+bool retro_serialize(void* data, size_t size) {
+	if (!loaded || size < retro_serialize_size()) {
+		return false;
+	}
+	uint8_t* const out = data;
+	uint32_t const machine = sizeof(c64.m);
+	memcpy(out, "CMDR", 4);
+	out[4] = STATE_VERSION, out[5] = (uint8_t) machine, out[6] = (uint8_t) (machine >> 8), out[7] = (uint8_t) (machine >> 16);
+	memcpy(out + STATE_HEAD, &c64.m, sizeof(c64.m));
+	oskSave(out + STATE_HEAD + sizeof(c64.m));
+	out[STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE] = tapesSave();
+	return true;
+}
+
+bool retro_unserialize(const void* data, size_t size) {
+	const uint8_t* const in = data;
+	uint32_t const machine = sizeof(c64.m);
+	if (!loaded || size < retro_serialize_size() || memcmp(in, "CMDR", 4) || in[4] != STATE_VERSION ||
+		(in[5] | (uint32_t) in[6] << 8 | (uint32_t) in[7] << 16) != machine || !tapesLoad(in[STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE])) {
+		return false;
+	}
+	uint8_t const model = c64.m.sid.model, muted = c64.m.sid.muted;
+	memcpy(&c64.m, in + STATE_HEAD, sizeof(c64.m));
+	c64.m.sid.model = model, c64.m.sid.muted = muted;  // (the options' own)
+	c64Loaded(&c64);
+	oskLoad(in + STATE_HEAD + sizeof(c64.m), OSK_STATE_SIZE);
+	return true;
+}
+
+void* retro_get_memory_data(unsigned id) {
+	return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? c64.m.ram : NULL;
+}
+
+size_t retro_get_memory_size(unsigned id) {
+	return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(c64.m.ram) : 0;
+}

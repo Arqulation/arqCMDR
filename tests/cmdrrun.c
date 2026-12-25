@@ -1,0 +1,196 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// Runs a cartridge, tape or program with no window: cmdrrun ROMS-FOLDER [FILE] [options]
+//   -f N        frames to run (600)          -n          an NTSC C64
+//   -s N        save a picture every N frames, or only at the end
+//   -o NAME     where: NAME-000600.ppm       -w FILE     the sound, as 16-bit samples
+//   -t TEXT     type it once BASIC is ready  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
+//   -h          a hash of every picture and all the sound, for comparing builds
+//   -r          save and load the state before every frame
+//   -b          only time it
+#include "c64.h"
+#include "palette.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static uint8_t* load(const char* path, size_t* size) {
+	FILE* const f = fopen(path, "rb");
+	if (!f) {
+		return NULL;
+	}
+	fseek(f, 0, SEEK_END);
+	*size = (size_t) ftell(f);
+	rewind(f);
+	uint8_t* const data = malloc(*size + 1);
+	*size = data ? fread(data, 1, *size, f) : 0;
+	fclose(f);
+	return data;
+}
+
+static uint8_t* rom(const char* folder, const char* name, size_t size) {
+	char path[1024];
+	snprintf(path, sizeof(path), "%s/%s", folder, name);
+	size_t got = 0;
+	uint8_t* const data = load(path, &got);
+	if (!data || got != size) {
+		fprintf(stderr, "no %s\n", path);
+		free(data);
+		return NULL;
+	}
+	return data;
+}
+
+static uint64_t hash(uint64_t h, const void* data, size_t size) {
+	const uint8_t* const p = data;
+	for (size_t i = 0; i < size; i++) {
+		h = (h ^ p[i]) * UINT64_C(0x100000001B3);
+	}
+	return h;
+}
+
+static void picture(const struct C64* o, const char* name, unsigned frame) {
+	char path[1024];
+	snprintf(path, sizeof(path), "%s-%06u.ppm", name, frame);
+	FILE* const f = fopen(path, "wb");
+	if (!f) {
+		return;
+	}
+	uint32_t palette[16];
+	paletteVic2(palette);
+	fprintf(f, "P6\n%d %u\n255\n", VIC2_DOTS, c64Rows(o));
+	for (unsigned y = 0; y < c64Rows(o); y++) {
+		for (unsigned x = 0; x < VIC2_DOTS; x++) {
+			uint32_t const c = palette[o->picture[y][x] & 15];
+			fputc((int) (c >> 16), f), fputc((int) (c >> 8 & 255), f), fputc((int) (c & 255), f);
+		}
+	}
+	fclose(f);
+}
+
+int main(int argc, char** argv) {
+	const char *file = NULL, *name = "shot", *type = NULL, *wave = NULL;
+	unsigned frames = 600, every = 0, padCount = 0;
+	bool ntsc = false, hashes = false, replay = false, bench = false;
+	struct { unsigned frame, bits; } pads[64];
+	if (argc < 2) {
+		fprintf(stderr, "cmdrrun ROMS-FOLDER [FILE] [-f N] [-n] [-s N] [-o NAME] [-w FILE] [-t TEXT] [-p N:BITS] [-h] [-r] [-b]\n");
+		return 2;
+	}
+	for (int i = 2; i < argc; i++) {
+		if (argv[i][0] != '-') {
+			file = argv[i];
+			continue;
+		}
+		char const c = argv[i][1];
+		if (strchr("nhrb", c)) {
+			ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
+			continue;
+		}
+		const char* const v = ++i < argc ? argv[i] : "";
+		switch (c) {
+		case 'f': frames = (unsigned) atoi(v); break;
+		case 's': every = (unsigned) atoi(v); break;
+		case 'o': name = v; break;
+		case 'w': wave = v; break;
+		case 't': type = v; break;
+		case 'p':
+			if (padCount < 64 && sscanf(v, "%u:%x", &pads[padCount].frame, &pads[padCount].bits) == 2) {
+				padCount++;
+			}
+			break;
+		default: fprintf(stderr, "no option -%c\n", c); return 2;
+		}
+	}
+	struct C64* const o = malloc(sizeof(*o));
+	struct C64Machine* const kept = malloc(sizeof(*kept));
+	c64Init(o);
+	o->roms.basic = rom(argv[1], "basic-901226-01.bin", C64_BASIC_SIZE);
+	o->roms.kernal = rom(argv[1], "kernal-901227-03.bin", C64_KERNAL_SIZE);
+	o->roms.chars = rom(argv[1], "chargen-901225-01.bin", C64_CHARS_SIZE);
+	c64SetVideo(o, ntsc ? C64_NTSC : C64_PAL);
+	size_t size = 0;
+	uint8_t* const data = file ? load(file, &size) : NULL;
+	struct ArqTape* tape = NULL;
+	if (file) {
+		const char* const dot = strrchr(file, '.');
+		const char* wrong = "";
+		if (!data) {
+			fprintf(stderr, "can't read %s\n", file);
+			return 1;
+		}
+		if (dot && !strcasecmp(dot, ".prg")) {
+			o->program = data, o->programSize = size;
+		} else if (dot && !strcasecmp(dot, ".tap")) {
+			tape = arqTapeOpen(data, size);
+			if (!tape) {
+				fprintf(stderr, "not a tape\n");
+				return 1;
+			}
+		} else if (!cartOpen(&o->cart, data, size, &wrong)) {
+			fprintf(stderr, "%s\n", wrong);
+			return 1;
+		}
+	}
+	if (!c64Runs(o)) {
+		return 1;
+	}
+	o->tape = tape;
+	c64Power(o);
+	FILE* const sound = wave ? fopen(wave, "wb") : NULL;
+	uint64_t h = UINT64_C(0xCBF29CE484222325), samples = 0;
+	clock_t const start = clock();
+	for (unsigned n = 1; n <= frames; n++) {
+		if (type && *type && c64Ready(o)) {
+			char text[2] = { (char) toupper((unsigned char) *type++) };
+			text[0] = text[0] == '/' ? '\r' : text[0];
+			c64Type(o, text);
+		}
+		uint8_t first = 0, second = 0;
+		for (unsigned i = 0; i < padCount; i++) {
+			if (n >= pads[i].frame) {
+				first = pads[i].bits & 31, second = pads[i].bits >> 8 & 31;
+			}
+		}
+		c64Pads(o, first, second);
+		if (replay) {
+			// Every frame is run twice from the same state, the first time for nothing
+			*kept = o->m;
+			c64Frame(o);
+			memset(&o->m, 0xA5, sizeof(o->m));
+			o->m = *kept;
+			c64Loaded(o);
+		}
+		c64Frame(o);
+		samples += o->samples;
+		if (sound) {
+			fwrite(o->sound, 2, o->samples, sound);
+		}
+		if (hashes) {
+			h = hash(h, o->picture, sizeof(o->picture));
+			h = hash(h, o->sound, o->samples * 2);
+		}
+		if (!bench && (every ? !(n % every) : n == frames)) {
+			picture(o, name, n);
+		}
+	}
+	double const took = (double) (clock() - start) / CLOCKS_PER_SEC;
+	printf("%u frames, %llu samples, pc %04X%s, %.1f times full speed", frames, (unsigned long long) samples, o->m.cpu.pc,
+		o->m.cpu.jammed ? " (stopped)" : "", frames / c64FrameHz(o) / (took > 0 ? took : 1e-6));
+	if (tape) {
+		printf(", tape block %u of %u, byte %u%s", o->m.tape.block, tape->count, o->m.tape.byte, o->m.tapeOver ? " (over)" : "");
+	}
+	if (hashes) {
+		printf(", %016llx", (unsigned long long) h);
+	}
+	printf("\n");
+	if (sound) {
+		fclose(sound);
+	}
+	return 0;
+}

@@ -1,0 +1,38 @@
+# Roadmap
+
+arqCMDR emulates Commodore's 8-bit computers. Each milestone is done when the test programs for its chips pass, or their
+failures are listed here, and every game of its kind starts and answers the controller.
+
+## 1. C64 cartridges and tapes
+
+- [x] The 6510 (Arqulators' 6502) with its port, and the memory map the PLA makes
+- [x] The VIC-II (new in Arqulators), a cycle at a time: PAL, NTSC and the first NTSC chip
+- [x] The SID (new in Arqulators): 6581 and 8580
+- [x] The two CIAs (Arqulators' 6526), the keyboard and the joysticks
+- [x] Cartridge boards, by the .crt format's numbers
+- [x] Tapes (.tap), loaded several times faster by default, and programs (.prg)
+- [x] The on-screen keyboard, and keys on the pad's buttons
+- [x] Save states
+- [ ] The CPU, CIA, VIC-II and SID test programs
+- [ ] Every cartridge in the set starts and answers input: those that use joystick port 1 known by themselves
+- [ ] Every tape in the set loads
+- [ ] The boards left out for now: Expert, Magic Formel, the freezers' buttons, EasyFlash's and GMod2's saving
+- [ ] The Max Machine and the C64GS by themselves; paddles, the mouse and the light guns
+- [ ] Speed on the slowest handheld; other modes only if it needs them
+- [ ] Cheats, and .t64 archives
+
+## 2. The 1541 and disks
+
+- [ ] The drive whole: its own 6502, two 6522s, the ROM the player has, and the head over the disk's surface
+- [ ] .nib, .g64 and .d64, never written to: changes are kept beside the saves
+- [ ] A fast start for the games that still load correctly with it
+
+## 3. VIC-20
+
+- [ ] The VIC (6560 and 6561), memory expansions, cartridges and tapes
+
+## 4. C128, Plus/4 and C16, PET
+
+- [ ] The C128, with its Z80, MMU, 8563 and 1571
+- [ ] The TED, for the Plus/4 and C16
+- [ ] The PET

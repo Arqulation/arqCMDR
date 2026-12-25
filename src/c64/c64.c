@@ -1,0 +1,622 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "c64.h"
+
+#include <string.h>
+
+// The clocks: the CPU's cycles a second are the crystal's by 18 (PAL) or 14 (NTSC), times the chip's own ratios
+static const struct {
+	enum Vic2Model vic;
+	uint32_t hz;
+	uint8_t mains;
+} videos[] = {
+	[C64_PAL] = { VIC2_6569, 985248, 50 },
+	[C64_NTSC] = { VIC2_6567R8, 1022727, 60 },
+	[C64_NTSC_OLD] = { VIC2_6567R56A, 1022727, 60 },
+	[C64_PAL_N] = { VIC2_6572, 1023440, 50 },
+};
+
+// How long the 6510's unconnected lines hold a level: about a third of a second
+enum { PORT_HOLDS = 350000 };
+enum { SENSE = 0x10, MOTOR = 0x20 };
+enum { IRQ_VIC = 1, IRQ_CIA = 2 };
+enum { NMI_CIA = 1, NMI_CART = 2, NMI_RESTORE = 4 };
+
+double c64Hz(const struct C64* o) { return videos[o->video].hz; }
+double c64FrameHz(const struct C64* o) {
+	return c64Hz(o) / (vic2Lines(videos[o->video].vic) * vic2Cycles(videos[o->video].vic));
+}
+double c64SoundHz(const struct C64* o) { return c64Hz(o) / SID_SAMPLE_CYCLES; }
+unsigned c64Rows(const struct C64* o) { return vic2Rows(videos[o->video].vic); }
+
+// --- Memory
+
+// The 6510's port as its pins are: the first three lines are pulled up, the sense line is the cassette's, the motor's
+// is pulled down
+static uint8_t portPins(const struct C64* o) {
+	const struct C64Machine* const m = &o->m;
+	uint8_t const outside = (uint8_t) (0x07 | (m->play ? 0 : SENSE) | (m->portHeld & 0xC8));
+	return (uint8_t) ((m->portOut & m->portWays) | (outside & ~m->portWays));
+}
+
+static bool motorRuns(const struct C64Machine* m) { return (m->portWays & MOTOR) && !(m->portOut & MOTOR); }
+
+bool c64TapeRuns(const struct C64* o) { return o->tape && o->m.play && !o->m.tapeOver && motorRuns(&o->m); }
+
+// What's in each 4 KB, as the PLA has it
+static void map(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	unsigned const port = portPins(o);
+	bool const loram = port & 1, hiram = port & 2, charen = port & 4;
+	bool const game = m->cart.lines & CART_GAME, exrom = m->cart.lines & CART_EXROM;
+	const uint8_t* const low = o->cart.rom ? (m->cart.ramLow ? m->cart.ram : cartLow(&o->cart, &m->cart)) : NULL;
+	const uint8_t* const high = o->cart.rom ? cartHigh(&o->cart, &m->cart) : NULL;
+	for (unsigned n = 0; n < 16; n++) {
+		o->reads[n] = o->writes[n] = m->ram + 0x1000 * n;
+	}
+	if (!game && exrom) {
+		for (unsigned n = 1; n < 16; n++) {
+			o->reads[n] = NULL, o->writes[n] = NULL;
+		}
+		o->io = true;
+		if (low) {
+			o->reads[8] = low, o->reads[9] = low + 0x1000;
+			if (m->cart.ramLow) {
+				o->writes[8] = m->cart.ram, o->writes[9] = m->cart.ram + 0x1000;
+			}
+		}
+		if (high) {
+			o->reads[14] = high, o->reads[15] = high + 0x1000;
+		}
+	} else {
+		if (low && !exrom && loram && hiram) {
+			o->reads[8] = low, o->reads[9] = low + 0x1000;
+		}
+		if (!game && hiram) {
+			o->reads[10] = high, o->reads[11] = high ? high + 0x1000 : NULL;
+		} else if (game && hiram && loram) {
+			o->reads[10] = o->roms.basic, o->reads[11] = o->roms.basic ? o->roms.basic + 0x1000 : NULL;
+		}
+		if (hiram) {
+			o->reads[14] = o->roms.kernal, o->reads[15] = o->roms.kernal ? o->roms.kernal + 0x1000 : NULL;
+		}
+		o->io = charen && (loram || hiram);
+		if (o->io) {
+			o->reads[13] = NULL, o->writes[13] = NULL;
+		} else if (hiram || (loram && game)) {
+			o->reads[13] = o->roms.chars;
+		}
+	}
+	// The VIC-II's 16 KB, with the characters in two of the four
+	unsigned const bank = ~ciaPortA(&m->cia[1]) & 3;
+	for (unsigned n = 0; n < 4; n++) {
+		o->vicReads[n] = m->ram + 0x4000 * bank + 0x1000 * n;
+	}
+	if (!game && exrom) {
+		o->vicReads[3] = high ? high + 0x1000 : o->vicReads[3];
+	} else if (!(bank & 1) && o->roms.chars) {
+		o->vicReads[1] = o->roms.chars;
+	}
+}
+
+// --- The chips' own times
+
+static void findDue(struct C64* o) {
+	const struct C64Machine* const m = &o->m;
+	uint64_t due = m->ciaDue[0] < m->ciaDue[1] ? m->ciaDue[0] : m->ciaDue[1];
+	due = m->todDue < due ? m->todDue : due;
+	o->due = m->tapeDue < due ? m->tapeDue : due;
+}
+
+static void setNmi(struct C64Machine* m, unsigned which, bool on) {
+	uint8_t const was = m->nmiLine;
+	m->nmiLine = (uint8_t) (on ? was | which : was & ~which);
+	if (!was && m->nmiLine) {
+		m->cpu.nmi = true;
+	}
+}
+
+static void ciaLines(struct C64Machine* m, unsigned n) {
+	if (n) {
+		setNmi(m, NMI_CIA, m->cia[1].irq);
+	} else {
+		m->cpu.irq = (uint8_t) ((m->cpu.irq & ~IRQ_CIA) | (m->cia[0].irq ? IRQ_CIA : 0));
+	}
+}
+
+static void ciaSync(struct C64Machine* m, unsigned n) {
+	if (m->clock > m->ciaAt[n]) {
+		ciaRun(&m->cia[n], (uint32_t) (m->clock - m->ciaAt[n]));
+		m->ciaAt[n] = m->clock;
+	}
+}
+
+static void ciaPlan(struct C64Machine* m, unsigned n) {
+	ciaLines(m, n);
+	uint32_t const next = ciaNext(&m->cia[n]);
+	m->ciaDue[n] = m->ciaAt[n] + (next < C64_NEVER ? next : C64_NEVER);
+}
+
+// The cassette's next change of level is planned, or put off while it stands still
+static void tapePlan(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	bool const moves = c64TapeRuns(o);
+	if (moves && !m->tapeMoves) {
+		m->tapeDue = m->clock + m->tapeLeft + 1;
+	} else if (!moves && m->tapeMoves) {
+		m->tapeLeft = m->tapeDue > m->clock ? (uint32_t) (m->tapeDue - m->clock) : 0;
+	}
+	if (!moves) {
+		m->tapeDue = UINT64_MAX;
+	}
+	m->tapeMoves = moves;
+}
+
+static void tapeEdge(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	uint32_t clocks = 0;
+	uint8_t level = 0;
+	if (arqTapeNext(o->tape, &m->tape, false, &clocks, &level) != ARQ_TAPE_PULSE) {
+		m->tapeOver = 1;
+		tapePlan(o);
+		return;
+	}
+	if (m->tapeLevel && !level) {
+		ciaSync(m, 0);
+		ciaFlag(&m->cia[0]);
+		ciaPlan(m, 0);
+	}
+	m->tapeLevel = level;
+	m->tapeDue += clocks ? clocks : 1;
+}
+
+static __attribute__((noinline)) void happen(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	for (unsigned n = 0; n < 2; n++) {
+		if (m->clock >= m->ciaDue[n]) {
+			ciaSync(m, n);
+			ciaPlan(m, n);
+		}
+	}
+	if (m->clock >= m->todDue) {
+		for (unsigned n = 0; n < 2; n++) {
+			ciaSync(m, n);
+			ciaTod(&m->cia[n]);
+			ciaPlan(m, n);
+		}
+		uint32_t const part = m->todPart + videos[o->video].hz;
+		m->todDue += part / videos[o->video].mains;
+		m->todPart = part % videos[o->video].mains;
+	}
+	while (m->clock >= m->tapeDue) {
+		tapeEdge(o);
+	}
+	findDue(o);
+}
+
+static void sidSync(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	o->samples += sidRun(&m->sid, (uint32_t) (m->clock - m->sidAt), o->sound + o->samples, C64_SOUND_MOST - o->samples);
+	m->sidAt = m->clock;
+}
+
+// --- The VIC-II
+
+#define VIC2_NAME(x) vic##x
+#define VIC2_BUS struct C64
+#define VIC2_RD(o, a) ((o)->vicReads[(a) >> 12 & 3][(a) & 0xFFF])
+#define VIC2_COLOR(o, a) ((o)->m.color[a])
+#define VIC2_CPU(o) ((o)->m.cpuBus)
+#define VIC2_ROW(o, row) ((o)->draw ? (o)->picture[row] : NULL)
+#include "vic2.inc"
+
+// --- The keyboard and the joysticks, which share the first CIA's ports
+
+// The lines of its ports that something pulls low: the other port's through a key that's down, or a joystick
+static void keyLines(const struct C64Machine* m, uint8_t* a, uint8_t* b) {
+	struct Cia free = m->cia[0];
+	free.inA = free.inB = 0xFF;
+	unsigned lowA = (uint8_t) ~ciaPortA(&free) | m->pads[1], lowB = (uint8_t) ~ciaPortB(&free) | m->pads[0];
+	// (Three keys at the corners of a square join four lines, so it's gone over until nothing changes)
+	for (unsigned was = ~0u; was != (lowA << 8 | lowB);) {
+		was = lowA << 8 | lowB;
+		for (unsigned n = 0; n < 8; n++) {
+			if (m->keys[n] && (lowA >> n & 1 || lowB & m->keys[n])) {
+				lowA |= 1u << n;
+				lowB |= m->keys[n];
+			}
+		}
+	}
+	*a = (uint8_t) ~lowA, *b = (uint8_t) ~lowB;
+}
+
+static void keysChanged(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	uint8_t a, b;
+	keyLines(m, &a, &b);
+	m->cia[0].inA = a, m->cia[0].inB = b;
+	// Port B's line 4, a joystick's button, is also the light pen's
+	bool const pen = !(b & 0x10);
+	if (pen && !m->penLine) {
+		vicPen(&m->vic);
+	}
+	m->penLine = pen;
+}
+
+// The serial bus with nothing on it but the computer: its inputs are its own outputs, turned over
+static void serialLines(struct C64Machine* m) {
+	uint8_t const out = (uint8_t) (m->cia[1].pra & m->cia[1].ddra);
+	m->cia[1].inA = (uint8_t) (0x3F | (out & 0x10 ? 0 : 0x40) | (out & 0x20 ? 0 : 0x80));
+}
+
+// --- The CPU's accesses
+
+static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
+	struct C64Machine* const m = &o->m;
+	switch (a >> 8 & 15) {
+	case 0: case 1: case 2: case 3: return vicRead(&m->vic, a);
+	case 4: case 5: case 6: case 7:
+		sidSync(o);
+		return sidRead(&m->sid, a);
+	case 8: case 9: case 10: case 11: return (uint8_t) (m->color[a & 0x3FF] | (m->vic.bus & 0xF0));
+	case 12: case 13: {
+		unsigned const n = a >> 8 & 1, reg = a & 15;
+		ciaSync(m, n);
+		if (!n && reg <= CIA_PRB) {
+			keysChanged(o);
+		}
+		uint8_t v = ciaRead(&m->cia[n], reg);
+		if (!n && reg <= CIA_PRB) {
+			v &= reg ? m->cia[0].inB : m->cia[0].inA;  // (a line pulled low is low, though the chip drives it high)
+		}
+		ciaPlan(m, n);
+		findDue(o);
+		return v;
+	}
+	default: {
+		uint8_t const lines = m->cart.lines, low = m->cart.low, high = m->cart.high;
+		uint8_t const v = cartReadIo(&o->cart, &m->cart, a & 0x1FF, m->vic.bus, m->clock);
+		if (lines != m->cart.lines || low != m->cart.low || high != m->cart.high) {
+			map(o);
+		}
+		return v;
+	}
+	}
+}
+
+static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t v) {
+	struct C64Machine* const m = &o->m;
+	switch (a >> 8 & 15) {
+	case 0: case 1: case 2: case 3: vicWrite(&m->vic, a, v); return;
+	case 4: case 5: case 6: case 7:
+		sidSync(o);
+		sidWrite(&m->sid, a, v);
+		return;
+	case 8: case 9: case 10: case 11: m->color[a & 0x3FF] = v & 15; return;
+	case 12: case 13: {
+		unsigned const n = a >> 8 & 1, reg = a & 15;
+		ciaSync(m, n);
+		ciaWrite(&m->cia[n], reg, v);
+		if (reg <= CIA_DDRB) {
+			if (!n) {
+				keysChanged(o);
+			} else {
+				serialLines(m);
+				map(o);
+			}
+		}
+		ciaPlan(m, n);
+		findDue(o);
+		return;
+	}
+	default:
+		cartWriteIo(&o->cart, &m->cart, a & 0x1FF, v, m->clock);
+		setNmi(m, NMI_CART, m->cart.nmi);
+		map(o);
+	}
+}
+
+// The CPU's own port, at 0 and 1; the RAM beneath gets what the VIC-II left on the bus
+static __attribute__((noinline)) void writePort(struct C64* o, unsigned a, uint8_t v) {
+	struct C64Machine* const m = &o->m;
+	uint8_t const pins = portPins(o);
+	m->portHeld = pins;
+	if (a) {
+		m->portOut = v;
+	} else {
+		m->portWays = v;
+	}
+	m->portHeld = (uint8_t) ((m->portOut & m->portWays) | (pins & ~m->portWays));
+	m->portFades = m->clock + PORT_HOLDS;
+	m->ram[a] = m->vic.bus;
+	tapePlan(o);
+	findDue(o);
+	map(o);
+}
+
+static __attribute__((noinline)) uint8_t readPort(struct C64* o, unsigned a) {
+	if (o->m.clock >= o->m.portFades) {
+		o->m.portHeld = 0;
+	}
+	return a ? portPins(o) : o->m.portWays;
+}
+
+static inline void tick(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	m->clock++;
+	vicCycle(o, &m->vic);
+	if (__builtin_expect(m->clock >= o->due, 0)) {
+		happen(o);
+	}
+	m->cpu.irq = (uint8_t) ((m->cpu.irq & ~IRQ_VIC) | (m->vic.irq ? IRQ_VIC : 0));
+}
+
+static inline uint8_t cpuRead(struct C64* o, unsigned a) {
+	struct C64Machine* const m = &o->m;
+	tick(o);
+	while (__builtin_expect(m->vic.ba, 0)) {
+		m->cpu.held = true;
+		tick(o);
+	}
+	uint8_t v;
+	const uint8_t* const page = o->reads[a >> 12];
+	if (__builtin_expect(a < 2, 0)) {
+		v = readPort(o, a);
+	} else if (__builtin_expect(page != NULL, 1)) {
+		v = page[a & 0xFFF];
+		if (__builtin_expect(o->cart.watchesLow, 0) && a >> 13 == 4) {
+			cartReadLow(&o->cart, &m->cart, a, m->clock);
+			map(o);
+		}
+	} else {
+		v = a >> 12 == 13 && o->io ? readIo(o, a) : m->vic.bus;
+	}
+	return m->cpuBus = v;
+}
+
+static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
+	struct C64Machine* const m = &o->m;
+	tick(o);
+	m->cpuBus = v;
+	uint8_t* const page = o->writes[a >> 12];
+	if (__builtin_expect(a < 2, 0)) {
+		writePort(o, a, v);
+	} else if (__builtin_expect(page != NULL, 1)) {
+		page[a & 0xFFF] = v;
+		if (__builtin_expect(m->cart.ramLow, 0) && a >> 13 == 4) {
+			m->cart.ram[a & 0x1FFF] = v;
+		}
+	} else if (a >> 12 == 13 && o->io) {
+		writeIo(o, a, v);
+	}
+}
+
+#define M6502_NAME(x) c6510##x
+#define M6502_BUS struct C64
+#define M6502_RD(o, a) cpuRead(o, a)
+#define M6502_WR(o, a, v) cpuWrite(o, a, v)
+#define M6502_CMOS 0
+#include "m6502.inc"
+
+// --- The machine
+
+void c64Init(struct C64* o) {
+	memset(o, 0, sizeof(*o));
+	o->cart.type = CART_NONE;
+	o->cart.start = CART_OFF;
+	o->draw = o->autostart = true;
+}
+
+void c64SetVideo(struct C64* o, enum C64Video video) { o->video = video; }
+
+bool c64Runs(const struct C64* o) {
+	return (o->roms.basic && o->roms.kernal && o->roms.chars) || (o->cart.rom && o->cart.ultimax);
+}
+
+static void restart(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	ciaReset(&m->cia[0]);
+	ciaReset(&m->cia[1]);
+	sidReset(&m->sid);
+	cartReset(&o->cart, &m->cart);
+	m->portOut = m->portWays = 0;
+	m->nmiLine = 0;
+	m->cpu.irq = 0;
+	serialLines(m);
+	keysChanged(o);
+	for (unsigned n = 0; n < 2; n++) {
+		m->ciaAt[n] = m->clock;
+		ciaPlan(m, n);
+	}
+	tapePlan(o);
+	findDue(o);
+	map(o);
+	c6510Reset(o, &m->cpu);
+}
+
+void c64Power(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	enum SidModel const sid = m->sid.model == SID_8580 ? SID_8580 : SID_6581;
+	uint8_t const muted = m->sid.muted;
+	memset(m, 0, sizeof(*m));
+	// The RAM comes up with 64 bytes of 0 and 64 of FF in turn
+	for (unsigned a = 0; a < sizeof(m->ram); a++) {
+		m->ram[a] = a & 0x40 ? 0xFF : 0;
+	}
+	vicPower(&m->vic, videos[o->video].vic);
+	ciaPower(&m->cia[0], CIA_6526);
+	ciaPower(&m->cia[1], CIA_6526);
+	sidPower(&m->sid, sid);
+	m->sid.muted = muted;
+	arqTapeSeek(&m->tape, 0);
+	m->tapeLevel = 1;
+	m->tapeDue = UINT64_MAX;
+	m->todDue = videos[o->video].hz / videos[o->video].mains;
+	o->samples = 0;
+	restart(o);
+}
+
+void c64Reset(struct C64* o) {
+	sidSync(o);
+	restart(o);
+}
+
+// The KERNAL's variables: the keys waiting, the cursor blinking (0), and where they wait
+enum { KEYS_WAITING = 0xC6, CURSOR_OFF = 0xCC, KEYS_AT = 0x277 };
+
+bool c64Ready(const struct C64* o) {
+	const struct C64Machine* const m = &o->m;
+	return o->reads[14] == o->roms.kernal && !m->ram[CURSOR_OFF] && !m->ram[KEYS_WAITING] && m->cpu.pc >= 0xE5CD && m->cpu.pc < 0xE5D6;
+}
+
+void c64Type(struct C64* o, const char* text) {
+	unsigned n = 0;
+	for (; text[n] && n < 10; n++) {
+		o->m.ram[KEYS_AT + n] = (uint8_t) text[n];
+	}
+	o->m.ram[KEYS_WAITING] = (uint8_t) n;
+}
+
+// Puts the program (its address first) in memory as LOAD would
+static bool program(struct C64* o) {
+	const uint8_t* const data = o->program;
+	size_t size = o->programSize;
+	if (size < 3) {
+		return false;
+	}
+	unsigned const at = data[0] | data[1] << 8;
+	size -= 2;
+	if (at + size > 0x10000) {
+		return false;
+	}
+	memcpy(o->m.ram + at, data + 2, size);
+	unsigned const end = (unsigned) (at + size);
+	// BASIC's variables start after it, and LOAD's end address
+	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0xAE };
+	for (unsigned n = 0; n < sizeof(ends); n++) {
+		o->m.ram[ends[n]] = (uint8_t) end;
+		o->m.ram[ends[n] + 1] = (uint8_t) (end >> 8);
+	}
+	return true;
+}
+
+static void autostart(struct C64* o) {
+	if (o->m.started || !(o->tape || o->program) || !c64Ready(o)) {
+		return;
+	}
+	o->m.started = 1;
+	if (o->program) {
+		if (program(o)) {
+			c64Type(o, "RUN\r");
+		}
+	} else {
+		c64Play(o, true);
+		c64Type(o, "LOAD\rRUN\r");  // (what Shift and RUN/STOP type)
+	}
+}
+
+void c64Frame(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	o->samples = 0;
+	// (Never more than two frames' worth, whatever a save state holds)
+	uint64_t const latest = m->clock + 2 * 312 * 65;
+	while (!m->vic.frame && m->clock < latest) {
+		c6510Step(o, &m->cpu);
+	}
+	m->vic.frame = 0;
+	m->frame++;
+	sidSync(o);
+	if (o->autostart) {
+		autostart(o);
+	}
+}
+
+void c64Key(struct C64* o, enum C64Key key, bool held) {
+	struct C64Machine* const m = &o->m;
+	if (key == C64_KEY_RESTORE) {
+		m->restore = held;
+		setNmi(m, NMI_RESTORE, held);
+	} else if (key < C64_KEYS) {
+		uint8_t const bit = (uint8_t) (1 << (key & 7));
+		m->keys[key >> 3] = (uint8_t) (held ? m->keys[key >> 3] | bit : m->keys[key >> 3] & ~bit);
+		keysChanged(o);
+	}
+}
+
+void c64Pads(struct C64* o, uint8_t first, uint8_t second) {
+	o->m.pads[0] = first & 31;
+	o->m.pads[1] = second & 31;
+	keysChanged(o);
+}
+
+void c64Paddles(struct C64* o, uint8_t x, uint8_t y) {
+	o->m.sid.potX = x;
+	o->m.sid.potY = y;
+}
+
+void c64Tape(struct C64* o, const struct ArqTape* tape) {
+	struct C64Machine* const m = &o->m;
+	o->tape = NULL;
+	tapePlan(o);
+	o->tape = tape;
+	arqTapeSeek(&m->tape, 0);
+	m->tapeLevel = 1;
+	m->tapeLeft = 0;
+	m->tapeOver = 0;
+	tapePlan(o);
+	findDue(o);
+}
+
+void c64Play(struct C64* o, bool down) {
+	o->m.play = down;
+	tapePlan(o);
+	findDue(o);
+	map(o);
+}
+
+void c64Loaded(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	c6510Loaded(&m->cpu);
+	vicLoaded(&m->vic, videos[o->video].vic);
+	sidLoaded(&m->sid);
+	cartLoaded(&o->cart, &m->cart);
+	// Times a crafted state has wrong: no chip is ever behind by more than a frame or two
+	if (m->clock > UINT64_MAX / 2) {
+		m->clock = 0;
+	}
+	uint64_t* const past[] = { &m->ciaAt[0], &m->ciaAt[1], &m->sidAt };
+	for (unsigned n = 0; n < 3; n++) {
+		uint64_t const most = n < 2 ? C64_NEVER : 0x10000;
+		if (*past[n] > m->clock || m->clock - *past[n] > most) {
+			*past[n] = m->clock;
+		}
+	}
+	for (unsigned n = 0; n < 2; n++) {
+		m->cia[n].kind = CIA_6526;
+		if (m->ciaDue[n] > m->clock + C64_NEVER) {
+			m->ciaDue[n] = m->clock;
+		}
+	}
+	if (m->todDue + 1000000 < m->clock || m->todDue > m->clock + 1000000) {
+		m->todDue = m->clock;
+	}
+	m->todPart %= videos[o->video].mains;
+	m->play = m->play != 0, m->restore = m->restore != 0;
+	m->tapeOver = m->tapeOver != 0, m->tapeLevel = m->tapeLevel != 0;
+	if (o->tape) {
+		arqTapeLoaded(o->tape, &m->tape);
+	}
+	m->tapeMoves = c64TapeRuns(o);
+	if (!m->tapeMoves) {
+		m->tapeDue = UINT64_MAX;
+	} else if (m->tapeDue + 1000 < m->clock) {
+		m->tapeDue = m->clock;
+	}
+	for (unsigned n = 0; n < sizeof(m->color); n++) {
+		m->color[n] &= 15;
+	}
+	o->samples = 0;
+	findDue(o);
+	map(o);
+}

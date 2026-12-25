@@ -1,0 +1,343 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// Cartridges, after the published description of the .crt format (Peter Schepers's CRT.txt and its later additions),
+// which says what each board does.
+#include "cart.h"
+
+#include "crc32.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t be(const uint8_t* p, unsigned bytes) {
+	uint32_t v = 0;
+	while (bytes--) {
+		v = v << 8 | *p++;
+	}
+	return v;
+}
+
+// The lines a board has at reset, whatever its file says; CART_NONE's for one that isn't known
+static unsigned startLines(enum CartType type, unsigned said) {
+	switch (type) {
+	case CART_PLAIN: return said;
+	case CART_POWER: case CART_SUPER_GAMES: case CART_WESTERMANN: case CART_FINAL_1: case CART_FINAL_3: case CART_WARP_SPEED:
+	case CART_ZAXXON: case CART_COMAL_80: case CART_KINGSOFT: return CART_16K;
+	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_SIMONS_BASIC: case CART_FUN_PLAY: case CART_FASTLOAD: case CART_REX:
+	case CART_GAME_SYSTEM: case CART_DINAMIC: case CART_MAGIC_DESK: case CART_STRUCTURED_BASIC: case CART_RGCD: case CART_GMOD2: return CART_8K;
+	case CART_SNAPSHOT_5: case CART_EASYFLASH: case CART_MAGIC_FORMEL: case CART_MAX_BASIC: return CART_ULTIMAX;
+	case CART_EXPERT: return CART_OFF;
+	default: return CART_NONE;
+	}
+}
+
+// Puts size bytes in a half of a bank, over and over until it's full
+static void put(uint8_t* half, const uint8_t* data, size_t size) {
+	for (size_t at = 0; at < CART_HALF; at += size) {
+		memcpy(half + at, data, size < CART_HALF - at ? size : CART_HALF - at);
+	}
+}
+
+// A chip at an address in a bank. (One of 4 KB at F000 answers at E000 too.)
+static bool putChip(struct Cart* c, unsigned bank, unsigned address, const uint8_t* data, size_t size) {
+	if (bank >= CART_BANKS_MOST || !size || size > CART_BANK || size & (size - 1)) {
+		return false;
+	}
+	uint8_t* const at = c->rom + (size_t) bank * CART_BANK;
+	bool const low = address < 0xA000;
+	if (size == CART_BANK) {
+		memcpy(at, data, size);
+	} else if (!low || address >= 0x8000) {
+		put(at + (low ? 0 : CART_HALF), data, size);
+	}
+	if (low && c->type == CART_OCEAN && size == CART_HALF) {
+		put(at + CART_HALF, data, size);  // (some files have the upper banks at 8000 as well)
+	}
+	c->banks = bank >= c->banks ? bank + 1 : c->banks;
+	return true;
+}
+
+static bool openPlain(struct Cart* c, const uint8_t* data, size_t size) {
+	// (A dump with where it loads in front)
+	if (size % 0x1000 == 2) {
+		data += 2, size -= 2;
+	}
+	if (size != 0x1000 && size != 0x2000 && size != 0x4000) {
+		return false;
+	}
+	bool const starts = size >= 9 && !memcmp(data + 4, "\xC3\xC2\xCD\x38\x30", 5);
+	const uint8_t* const vectors = data + size - 6;
+	bool const ultimax = !starts && vectors[3] >= 0x80 && (vectors[3] < 0xA0 || vectors[3] >= 0xE0);
+	if (!starts && !ultimax) {
+		return false;
+	}
+	c->type = CART_PLAIN;
+	c->start = ultimax ? CART_ULTIMAX : size == 0x4000 ? CART_16K : CART_8K;
+	return putChip(c, 0, ultimax && size < 0x4000 ? 0xE000 : 0x8000, data, size);
+}
+
+bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wrong) {
+	memset(c, 0, sizeof(*c));
+	*wrong = "it isn't a C64 cartridge";
+	c->rom = malloc((size_t) CART_BANKS_MOST * CART_BANK);
+	if (!c->rom) {
+		return false;
+	}
+	memset(c->rom, 0xFF, (size_t) CART_BANKS_MOST * CART_BANK);
+	c->crc = arqCrc32(data, size);
+	if (size < 0x40 || memcmp(data, "C64 CARTRIDGE   ", 16)) {
+		if (!openPlain(c, data, size)) {
+			cartClose(c);
+			return false;
+		}
+	} else {
+		c->type = (enum CartType) be(data + 0x16, 2);
+		c->subtype = data[0x1A];
+		unsigned const said = (data[0x18] ? CART_EXROM : 0u) | (data[0x19] ? CART_GAME : 0u);
+		c->start = (uint8_t) startLines(c->type, said);
+		if (c->start == CART_NONE) {
+			*wrong = "it's on a board that isn't known yet";
+			cartClose(c);
+			return false;
+		}
+		memcpy(c->name, data + 0x20, 32);
+		// (Some files say their header is shorter than it is)
+		size_t at = be(data + 0x10, 4);
+		at = at < 0x40 || at > size ? 0x40 : at;
+		bool any = false;
+		while (at + 0x10 <= size && !memcmp(data + at, "CHIP", 4)) {
+			size_t const packet = be(data + at + 4, 4), chip = be(data + at + 0x0E, 2), left = size - at - 0x10;
+			unsigned bank = be(data + at + 0x0A, 2);
+			// This one's are as they're written to its register
+			if (c->type == CART_FUN_PLAY && bank < 0x40) {
+				bank = (bank >> 3 & 7) | (bank & 1) << 3;
+			}
+			if (chip > left || !putChip(c, bank, be(data + at + 0x0C, 2), data + at + 0x10, chip)) {
+				break;
+			}
+			any = true;
+			at += packet >= chip + 0x10 ? packet : chip + 0x10;
+		}
+		if (!any) {
+			*wrong = "its file has no ROM that can be read";
+			cartClose(c);
+			return false;
+		}
+	}
+	unsigned banks = 1;
+	while (banks < c->banks) {
+		banks *= 2;
+	}
+	c->banks = banks;
+	c->ultimax = c->start == CART_ULTIMAX;
+	c->watchesLow = c->type == CART_ZAXXON || c->type == CART_FASTLOAD;
+	return true;
+}
+
+void cartClose(struct Cart* c) {
+	free(c->rom);
+	memset(c, 0, sizeof(*c));
+	c->type = CART_NONE;
+	c->start = CART_OFF;
+}
+
+void cartReset(const struct Cart* c, struct CartState* s) {
+	memset(s, 0, sizeof(*s));
+	s->lines = c->rom ? c->start : CART_OFF;
+	s->charged = 512;
+	if (c->type == CART_RGCD && c->subtype == 1) {
+		s->low = (uint8_t) (c->banks - 1);
+	}
+}
+
+void cartLoaded(const struct Cart* c, struct CartState* s) {
+	s->lines &= 3;
+	s->low = c->rom ? s->low & (c->banks - 1) : 0;
+	s->high = c->rom ? s->high & (c->banks - 1) : 0;
+	s->nmi = s->nmi != 0;
+	s->ramLow = s->ramLow != 0;
+}
+
+static void bank(const struct Cart* c, struct CartState* s, unsigned low, unsigned high) {
+	s->low = (uint8_t) (low & (c->banks - 1));
+	s->high = (uint8_t) (high & (c->banks - 1));
+}
+
+// The Action Replay's register, and Atomic Power's
+static void writeReplay(const struct Cart* c, struct CartState* s, uint8_t data) {
+	if (s->off) {
+		return;
+	}
+	s->control = data;
+	s->off = data >> 2 & 1;
+	unsigned const n = data >> 3 & 3;
+	bank(c, s, n, n);
+	s->ramLow = data >> 5 & 1;
+	s->lines = (uint8_t) ((data & 1 ? 0 : CART_GAME) | (data & 2 ? CART_EXROM : 0));
+}
+
+void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, uint8_t data, uint64_t clock) {
+	bool const second = address & 0x100;
+	switch (c->type) {
+	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER:
+		if (!second) {
+			writeReplay(c, s, data);
+		} else if (s->ramLow && !s->off) {
+			s->ram[0x1F00 | (address & 0xFF)] = data;
+		}
+		break;
+	case CART_FINAL_3:
+		if ((address & 0x1FF) == 0x1FF && !s->off) {
+			bank(c, s, data & 3, data & 3);
+			s->lines = (uint8_t) ((data & 0x20 ? CART_GAME : 0) | (data & 0x10 ? CART_EXROM : 0));
+			s->nmi = !(data & 0x40);
+			s->off = data >> 7;
+		}
+		break;
+	case CART_SIMONS_BASIC:
+		if (!second) {
+			s->lines = data & 1 ? CART_16K : CART_8K;
+		}
+		break;
+	case CART_OCEAN:
+		if (!second) {
+			bank(c, s, data & 0x3F, data & 0x3F);
+		}
+		break;
+	case CART_FUN_PLAY:
+		if (!second) {
+			unsigned const n = (data >> 3 & 7) | (data & 1) << 3;
+			bank(c, s, n, n);
+			s->lines = (data & 0xC6) == 0x86 ? CART_OFF : CART_8K;
+		}
+		break;
+	case CART_SUPER_GAMES:
+		if (second && !s->off) {
+			bank(c, s, data & 3, data & 3);
+			s->lines = data & 4 ? CART_OFF : CART_16K;
+			s->off = data >> 3 & 1;
+		}
+		break;
+	case CART_FINAL_1: s->lines = second ? CART_16K : CART_OFF; break;
+	case CART_GAME_SYSTEM:
+		if (!second) {
+			bank(c, s, address & 0x3F, address & 0x3F);
+			s->lines = CART_8K;
+		}
+		break;
+	case CART_WARP_SPEED: s->lines = second ? CART_OFF : CART_16K; break;
+	case CART_MAGIC_DESK:
+		if (!second) {
+			bank(c, s, data & 0x3F, data & 0x3F);
+			s->lines = data & 0x80 ? CART_OFF : CART_8K;
+		}
+		break;
+	case CART_SNAPSHOT_5:
+		if (!second && !s->off) {
+			unsigned const n = (data >> 2 & 1) | (data >> 3 & 2) | (data >> 3 & 4);
+			bank(c, s, n, n);
+			s->ramLow = data >> 1 & 1;
+			s->lines = (uint8_t) ((data & 1 ? CART_GAME : 0) | (data & 2 ? 0 : CART_EXROM));
+			s->lines = data & 8 ? CART_OFF : s->lines;
+			s->off = data >> 3 & 1;
+		}
+		break;
+	case CART_COMAL_80:
+		if (!second) {
+			bank(c, s, data & 3, data & 3);
+			s->lines = data & 0x20 ? CART_OFF : CART_16K;
+		}
+		break;
+	case CART_STRUCTURED_BASIC: cartReadIo(c, s, address, 0, clock); break;
+	case CART_EASYFLASH:
+		if (second) {
+			s->ram[address & 0xFF] = data;
+		} else if (address & 2) {
+			// Bit 2 set, the cartridge says what GAME is; clear, a jumper does, which starts it in Ultimax mode
+			s->control = data;
+			s->lines = (uint8_t) ((data & 4 ? (data & 1 ? 0 : CART_GAME) : 0) | (data & 2 ? 0 : CART_EXROM));
+		} else {
+			bank(c, s, data & 0x3F, data & 0x3F);
+		}
+		break;
+	case CART_KINGSOFT:
+		if (!second) {
+			s->lines = CART_ULTIMAX;
+			s->high = (uint8_t) (c->banks > 1 ? 1 : 0);
+		}
+		break;
+	case CART_RGCD:
+		if (!second && !s->off) {
+			unsigned const n = data & 7;
+			bank(c, s, c->subtype == 1 ? ~n : n, 0);
+			s->off = data >> 3 & 1;
+			s->lines = s->off ? CART_OFF : CART_8K;
+		}
+		break;
+	case CART_GMOD2:
+		if (!second) {
+			bank(c, s, data & 0x3F, data & 0x3F);
+			s->control = data;
+			s->lines = data & 0x40 ? CART_OFF : CART_8K;
+		}
+		break;
+	default: break;
+	}
+}
+
+uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, uint8_t bus, uint64_t clock) {
+	bool const second = address & 0x100;
+	switch (c->type) {
+	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER:
+		return !second || s->off ? bus : s->ramLow ? s->ram[0x1F00 | (address & 0xFF)] : cartLow(c, s)[0x1F00 | (address & 0xFF)];
+	case CART_FINAL_3: case CART_WARP_SPEED: case CART_FINAL_1: {
+		uint8_t const v = cartLow(c, s)[0x1E00 | (address & 0x1FF)];
+		if (c->type == CART_FINAL_1) {
+			s->lines = second ? CART_16K : CART_OFF;
+		}
+		return v;
+	}
+	case CART_FASTLOAD:
+		if (!second) {
+			s->charged = clock + 512;
+			s->lines = CART_8K;
+			return bus;
+		}
+		return cartLow(c, s)[0x1F00 | (address & 0xFF)];
+	case CART_WESTERMANN: s->lines = second ? CART_OFF : s->lines; return bus;
+	case CART_REX: s->lines = !second ? s->lines : (address & 0xFF) < 0xC0 ? CART_OFF : CART_8K; return bus;
+	case CART_GAME_SYSTEM: s->lines = second ? s->lines : CART_OFF; return bus;
+	case CART_DINAMIC:
+		if (!second) {
+			bank(c, s, address & 15, address & 15);
+		}
+		return bus;
+	case CART_SNAPSHOT_5: return second || s->off ? bus : cartLow(c, s)[address & 0xFF];
+	case CART_STRUCTURED_BASIC:
+		if (!second) {
+			unsigned const n = address & 3;
+			bank(c, s, n >> 1, n >> 1);
+			s->lines = n == 3 ? CART_OFF : CART_8K;
+		}
+		return bus;
+	case CART_EASYFLASH: return second ? s->ram[address & 0xFF] : bus;
+	case CART_KINGSOFT:
+		if (!second) {
+			s->lines = CART_16K;
+			s->high = 0;
+		}
+		return bus;
+	case CART_GMOD2: return second ? bus : (uint8_t) (bus | 0x80);  // (its EEPROM's data line, with nothing written there)
+	default: return bus;
+	}
+}
+
+void cartReadLow(const struct Cart* c, struct CartState* s, unsigned address, uint64_t clock) {
+	if (c->type == CART_ZAXXON) {
+		s->high = (uint8_t) (address >> 12 & 1 & (c->banks - 1));
+	} else if (c->type == CART_FASTLOAD) {
+		s->charged = clock + 512;
+	}
+}

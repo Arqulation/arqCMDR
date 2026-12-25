@@ -1,0 +1,132 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef ARQCMDR_C64_H
+#define ARQCMDR_C64_H
+
+#include "cart.h"
+#include "cia.h"
+#include "m6502.h"
+#include "sid.h"
+#include "tape.h"
+#include "vic2.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// The Commodore 64: a 6510, which is a 6502 with a port, at about 1 MHz; a VIC-II that takes the bus in the other half
+// of each cycle, and in the CPU's when it needs more; a SID; two 6526 CIAs; 64 KB of RAM; and a cassette port. After
+// Commodore's Programmer's Reference Guide and service manual.
+//
+// Time is counted in the CPU's cycles. Each of its accesses runs the VIC-II for the cycle first; the CIAs, the SID and
+// the cassette are brought up to the present when they're looked at or have something to tell.
+
+enum C64Video { C64_PAL, C64_NTSC, C64_NTSC_OLD, C64_PAL_N };
+
+// The ROMs, which are the player's own: NULL for one that isn't there. Without them only a cartridge that needs none of
+// the three runs.
+enum { C64_BASIC_SIZE = 0x2000, C64_KERNAL_SIZE = 0x2000, C64_CHARS_SIZE = 0x1000 };
+struct C64Roms {
+	const uint8_t *basic, *kernal, *chars;
+};
+
+// The keyboard's matrix: a key is the CIA's port A line times 8 and its port B line
+enum C64Key {
+	C64_KEY_DELETE, C64_KEY_RETURN, C64_KEY_RIGHT, C64_KEY_F7, C64_KEY_F1, C64_KEY_F3, C64_KEY_F5, C64_KEY_DOWN,
+	C64_KEY_3, C64_KEY_W, C64_KEY_A, C64_KEY_4, C64_KEY_Z, C64_KEY_S, C64_KEY_E, C64_KEY_LEFT_SHIFT,
+	C64_KEY_5, C64_KEY_R, C64_KEY_D, C64_KEY_6, C64_KEY_C, C64_KEY_F, C64_KEY_T, C64_KEY_X,
+	C64_KEY_7, C64_KEY_Y, C64_KEY_G, C64_KEY_8, C64_KEY_B, C64_KEY_H, C64_KEY_U, C64_KEY_V,
+	C64_KEY_9, C64_KEY_I, C64_KEY_J, C64_KEY_0, C64_KEY_M, C64_KEY_K, C64_KEY_O, C64_KEY_N,
+	C64_KEY_PLUS, C64_KEY_P, C64_KEY_L, C64_KEY_MINUS, C64_KEY_PERIOD, C64_KEY_COLON, C64_KEY_AT, C64_KEY_COMMA,
+	C64_KEY_POUND, C64_KEY_ASTERISK, C64_KEY_SEMICOLON, C64_KEY_HOME, C64_KEY_RIGHT_SHIFT, C64_KEY_EQUALS, C64_KEY_UP_ARROW, C64_KEY_SLASH,
+	C64_KEY_1, C64_KEY_LEFT_ARROW, C64_KEY_CONTROL, C64_KEY_2, C64_KEY_SPACE, C64_KEY_COMMODORE, C64_KEY_Q, C64_KEY_STOP,
+	C64_KEYS,
+	C64_KEY_RESTORE = C64_KEYS,  // not in the matrix: it's on the CPU's NMI
+};
+
+// A joystick's lines; held is 1
+enum { C64_UP = 1, C64_DOWN = 2, C64_LEFT = 4, C64_RIGHT = 8, C64_FIRE = 16 };
+
+enum { C64_SOUND_MOST = 1200, C64_NEVER = 0x7FFFFFFF };
+
+// What's saved: everything but the ROMs and the tape's image
+struct C64Machine {
+	struct M6502 cpu;
+	struct Vic2 vic;
+	struct Cia cia[2];
+	struct Sid sid;
+	struct CartState cart;
+	uint64_t clock;            // cycles since power
+	uint64_t ciaAt[2], sidAt;  // how far each of these has been run
+	uint64_t ciaDue[2], todDue, tapeDue;
+	uint32_t todPart;          // what's left over of the mains' last period
+	uint8_t portOut, portWays; // the 6510's port: what's written, and which lines are outputs
+	uint8_t portHeld;          // its lines that nothing drives, which hold what they last were until portFades
+	uint64_t portFades;
+	uint8_t nmiLine, restore, penLine;
+	uint8_t cpuBus;
+	uint8_t keys[8];           // a byte for each of port A's lines
+	uint8_t pads[2];           // the joysticks in ports 1 and 2
+	// The cassette: PLAY is down, its level, and what's left of the pulse when the motor is off
+	uint8_t play, tapeLevel, tapeMoves, tapeOver;
+	uint32_t tapeLeft;
+	struct ArqTapeAt tape;
+	uint32_t frame;
+	uint8_t started;           // what was to be typed for the player has been
+	uint8_t color[0x400];
+	uint8_t ram[0x10000];
+};
+
+struct C64 {
+	struct C64Machine m;
+	enum C64Video video;
+	struct C64Roms roms;
+	struct Cart cart;
+	const struct ArqTape* tape;
+	// The picture, a color of 0 to 15 a byte, and whether this frame's is wanted
+	uint8_t picture[VIC2_ROWS_MOST][VIC2_DOTS];
+	bool draw;
+	// Once BASIC is ready it's given what loads the tape, or this program (a .prg's bytes; the caller's), and runs it
+	bool autostart;
+	const uint8_t* program;
+	size_t programSize;
+	int16_t sound[C64_SOUND_MOST];
+	size_t samples;
+	// What the CPU and the VIC-II see in each 4 KB, made from the port, the cartridge and CIA 2; NULL is not memory
+	const uint8_t* reads[16];
+	uint8_t* writes[16];
+	const uint8_t* vicReads[4];
+	bool io;
+	uint64_t due;              // the first of the times above
+};
+
+void c64Init(struct C64* o);
+// Sets which video chip it has. Call c64Power after.
+void c64SetVideo(struct C64* o, enum C64Video video);
+double c64Hz(const struct C64* o);         // the CPU's cycles a second
+double c64FrameHz(const struct C64* o);
+double c64SoundHz(const struct C64* o);
+unsigned c64Rows(const struct C64* o);
+
+// Whether it can run at all with the ROMs and the cartridge it has
+bool c64Runs(const struct C64* o);
+void c64Power(struct C64* o);
+void c64Reset(struct C64* o);
+// Runs until the picture is whole; its sound is in o->sound
+void c64Frame(struct C64* o);
+
+void c64Key(struct C64* o, enum C64Key key, bool held);
+void c64Pads(struct C64* o, uint8_t first, uint8_t second);
+void c64Paddles(struct C64* o, uint8_t x, uint8_t y);
+// Puts a tape in from its start, or takes it out (NULL); it stays the caller's
+void c64Tape(struct C64* o, const struct ArqTape* tape);
+void c64Play(struct C64* o, bool down);
+bool c64TapeRuns(const struct C64* o);     // the motor is on and PLAY is down
+// Whether BASIC is waiting for a line to be typed, and typing up to 10 characters (in PETSCII) into its buffer
+bool c64Ready(const struct C64* o);
+void c64Type(struct C64* o, const char* text);
+// Call after o->m is put back from a save state
+void c64Loaded(struct C64* o);
+
+#endif
