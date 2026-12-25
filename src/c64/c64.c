@@ -270,7 +270,12 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 		if (!n && reg <= CIA_PRB) {
 			v &= reg ? m->cia[0].inB : m->cia[0].inA;  // (a line pulled low is low, though the chip drives it high)
 		}
-		ciaPlan(m, n);
+		if (reg == CIA_ICR) {
+			// (The CPU looks at the lines as the read lets go of them: it sees that a cycle later)
+			m->ciaDue[n] = m->clock + 1;
+		} else {
+			ciaPlan(m, n);
+		}
 		findDue(o);
 		return v;
 	}

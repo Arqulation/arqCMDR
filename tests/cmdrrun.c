@@ -77,6 +77,25 @@ static void picture(const struct C64* o, const char* name, unsigned frame) {
 	fclose(f);
 }
 
+// The text on the screen, as a file: what a test program has to say
+static void screen(const struct C64* o, const char* name) {
+	char path[512];
+	snprintf(path, sizeof(path), "%s.txt", name ? name : "screen");
+	FILE* const f = fopen(path, "w");
+	if (!f) {
+		return;
+	}
+	unsigned const at = (~o->m.cia[1].pra & 3u) << 14 | (o->m.vic.reg[0x18] & 0xF0u) << 6;
+	for (unsigned n = 0; n < 1000; n++) {
+		unsigned const c = o->m.ram[at + n], plain = c & 0x7F;
+		fputc(plain < 0x20 ? (int) (plain | 0x40) : plain < 0x40 ? (int) plain : plain < 0x60 ? (int) (plain - 0x40 + 'a' - 1) : '#', f);
+		if (n % 40 == 39) {
+			fputc('\n', f);
+		}
+	}
+	fclose(f);
+}
+
 int main(int argc, char** argv) {
 	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
@@ -196,6 +215,9 @@ int main(int argc, char** argv) {
 		c64Frame(o);
 		samples += o->samples;
 		if (ends && o->told >= 0) {
+			if (o->told) {
+				screen(o, name);
+			}
 			printf("%s %02X after %u frames\n", o->told ? "FAIL" : "PASS", (unsigned) o->told, n);
 			return o->told ? 1 : 0;
 		}
