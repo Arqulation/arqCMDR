@@ -115,6 +115,8 @@ void c64Power(struct C64* o);
 void c64Reset(struct C64* o);
 // Runs until the picture is whole; its sound is in o->sound
 void c64Frame(struct C64* o);
+// One instruction, for a trace
+void c64Step(struct C64* o);
 
 void c64Key(struct C64* o, enum C64Key key, bool held);
 void c64Pads(struct C64* o, uint8_t first, uint8_t second);

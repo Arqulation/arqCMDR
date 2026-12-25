@@ -23,7 +23,7 @@ static uint32_t be(const uint8_t* p, unsigned bytes) {
 static unsigned startLines(enum CartType type, unsigned said) {
 	switch (type) {
 	case CART_PLAIN: return said;
-	case CART_POWER: case CART_SUPER_GAMES: case CART_WESTERMANN: case CART_FINAL_1: case CART_FINAL_3: case CART_WARP_SPEED:
+	case CART_OCEAN: case CART_POWER: case CART_SUPER_GAMES: case CART_WESTERMANN: case CART_FINAL_1: case CART_FINAL_3: case CART_WARP_SPEED:
 	case CART_ZAXXON: case CART_COMAL_80: case CART_KINGSOFT: return CART_16K;
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_SIMONS_BASIC: case CART_FUN_PLAY: case CART_FASTLOAD: case CART_REX:
 	case CART_GAME_SYSTEM: case CART_DINAMIC: case CART_MAGIC_DESK: case CART_STRUCTURED_BASIC: case CART_RGCD: case CART_GMOD2: return CART_8K;
@@ -52,8 +52,8 @@ static bool putChip(struct Cart* c, unsigned bank, unsigned address, const uint8
 	} else if (!low || address >= 0x8000) {
 		put(at + (low ? 0 : CART_HALF), data, size);
 	}
-	if (low && c->type == CART_OCEAN && size == CART_HALF) {
-		put(at + CART_HALF, data, size);  // (some files have the upper banks at 8000 as well)
+	if (low && size == CART_HALF && (c->type == CART_OCEAN || c->type == CART_ACTION_REPLAY || c->type == CART_ATOMIC_POWER)) {
+		put(at + CART_HALF, data, size);  // (a ROM that's at both)
 	}
 	c->banks = bank >= c->banks ? bank + 1 : c->banks;
 	return true;
@@ -114,10 +114,20 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 			if (c->type == CART_FUN_PLAY && bank < 0x40) {
 				bank = (bank >> 3 & 7) | (bank & 1) << 3;
 			}
-			if (chip > left || !putChip(c, bank, be(data + at + 0x0C, 2), data + at + 0x10, chip)) {
-				break;
+			// (Some files say a ROM is larger than what they have of it)
+			unsigned const address = be(data + at + 0x0C, 2);
+			size_t const there = chip < left ? chip : left;
+			for (size_t from = 0; from < there;) {
+				size_t part = CART_BANK;
+				while (part > there - from) {
+					part /= 2;
+				}
+				if (part < 0x100 || !putChip(c, bank, address + (unsigned) from, data + at + 0x10 + from, part)) {
+					break;
+				}
+				from += part;
+				any = true;
 			}
-			any = true;
 			at += packet >= chip + 0x10 ? packet : chip + 0x10;
 		}
 		if (!any) {
@@ -131,6 +141,17 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		banks *= 2;
 	}
 	c->banks = banks;
+	if (c->type == CART_OCEAN && banks > 32) {
+		c->start = CART_8K;  // (the largest of them has nothing at A000)
+	}
+	if (c->type == CART_PLAIN && c->start == CART_OFF) {
+		// (A file that says its ROM is never seen has that wrong)
+		bool upper = false;
+		for (unsigned i = 0; i < CART_HALF; i++) {
+			upper |= c->rom[CART_HALF + i] != 0xFF;
+		}
+		c->start = upper ? CART_16K : CART_8K;
+	}
 	c->ultimax = c->start == CART_ULTIMAX;
 	c->watchesLow = c->type == CART_ZAXXON || c->type == CART_FASTLOAD;
 	return true;
@@ -306,7 +327,7 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 			return bus;
 		}
 		return cartLow(c, s)[0x1F00 | (address & 0xFF)];
-	case CART_WESTERMANN: s->lines = second ? CART_OFF : s->lines; return bus;
+	case CART_WESTERMANN: s->lines = second ? CART_8K : s->lines; return bus;
 	case CART_REX: s->lines = !second ? s->lines : (address & 0xFF) < 0xC0 ? CART_OFF : CART_8K; return bus;
 	case CART_GAME_SYSTEM: s->lines = second ? s->lines : CART_OFF; return bus;
 	case CART_DINAMIC:
@@ -314,7 +335,7 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 			bank(c, s, address & 15, address & 15);
 		}
 		return bus;
-	case CART_SNAPSHOT_5: return second || s->off ? bus : cartLow(c, s)[address & 0xFF];
+	case CART_SNAPSHOT_5: return second || s->off ? bus : cartLow(c, s)[0x1E00 | (address & 0xFF)];
 	case CART_STRUCTURED_BASIC:
 		if (!second) {
 			unsigned const n = address & 3;

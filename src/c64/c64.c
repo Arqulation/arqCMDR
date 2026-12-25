@@ -420,7 +420,7 @@ static void restart(struct C64* o) {
 	ciaReset(&m->cia[1]);
 	sidReset(&m->sid);
 	cartReset(&o->cart, &m->cart);
-	m->portOut = m->portWays = 0;
+	m->portOut = 0x3F, m->portWays = 0;  // (a cartridge that makes them outputs before it writes them still sees itself)
 	m->nmiLine = 0;
 	m->cpu.irq = 0;
 	serialLines(m);
@@ -515,6 +515,8 @@ static void autostart(struct C64* o) {
 		c64Type(o, "LOAD\rRUN\r");  // (what Shift and RUN/STOP type)
 	}
 }
+
+void c64Step(struct C64* o) { c6510Step(o, &o->m.cpu); }
 
 void c64Frame(struct C64* o) {
 	struct C64Machine* const m = &o->m;

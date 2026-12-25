@@ -10,6 +10,7 @@
 //   -h          a hash of every picture and all the sound, for comparing builds
 //   -r          save and load the state before every frame
 //   -b          only time it
+//   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
 #include "palette.h"
 
@@ -76,6 +77,7 @@ static void picture(const struct C64* o, const char* name, unsigned frame) {
 int main(int argc, char** argv) {
 	const char *file = NULL, *name = "shot", *type = NULL, *wave = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
+	unsigned traceAt = 0, traceCount = 0;
 	bool ntsc = false, hashes = false, replay = false, bench = false;
 	struct { unsigned frame, bits; } pads[64];
 	if (argc < 2) {
@@ -98,6 +100,7 @@ int main(int argc, char** argv) {
 		case 's': every = (unsigned) atoi(v); break;
 		case 'o': name = v; break;
 		case 'w': wave = v; break;
+		case 'd': sscanf(v, "%u:%u", &traceAt, &traceCount); break;
 		case 't': type = v; break;
 		case 'p':
 			if (padCount < 64 && sscanf(v, "%u:%x", &pads[padCount].frame, &pads[padCount].bits) == 2) {
@@ -137,6 +140,10 @@ int main(int argc, char** argv) {
 			return 1;
 		}
 	}
+	if (o->cart.type == CART_GAME_SYSTEM) {
+		uint8_t* const own = rom(argv[1], "kernal-390852-01.bin", C64_KERNAL_SIZE);
+		o->roms.kernal = own ? own : o->roms.kernal;
+	}
 	if (!c64Runs(o)) {
 		return 1;
 	}
@@ -158,6 +165,17 @@ int main(int argc, char** argv) {
 			}
 		}
 		c64Pads(o, first, second);
+		for (; n >= traceAt && traceCount; traceCount--) {
+			const struct M6502* const c = &o->m.cpu;
+			uint8_t code[3];
+			for (unsigned i = 0; i < 3; i++) {
+				unsigned const a = (c->pc + i) & 0xFFFF;
+				code[i] = o->reads[a >> 12] ? o->reads[a >> 12][a & 0xFFF] : 0;
+			}
+			printf("%04X %02X %02X %02X a=%02X x=%02X y=%02X s=%02X p=%02X port=%02X lines=%d line=%u.%u\n", c->pc, code[0], code[1], code[2],
+				c->a, c->x, c->y, c->s, c->p, o->m.portOut, o->m.cart.lines, o->m.vic.raster, o->m.vic.cycle);
+			c64Step(o);
+		}
 		if (replay) {
 			// Every frame is run twice from the same state, the first time for nothing
 			*kept = o->m;

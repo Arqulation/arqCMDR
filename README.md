@@ -14,6 +14,7 @@ cartridges made for the Max Machine run without them.
 | `basic-901226-01.bin` | BASIC, 8 KB |
 | `kernal-901227-03.bin` | The KERNAL, 8 KB |
 | `chargen-901225-01.bin` | The characters, 4 KB |
+| `kernal-390852-01.bin` | The C64 Games System's KERNAL, 8 KB: its cartridges use it, and one won't start without it |
 
 ## Building
 

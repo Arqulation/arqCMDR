@@ -32,7 +32,7 @@ static bool loaded;
 static char gamePath[4096];
 static uint8_t* program;
 static size_t programSize;
-static uint8_t* roms[3];  // BASIC, the KERNAL and the characters
+static uint8_t* roms[4];  // BASIC, the KERNAL, the characters and the C64GS's KERNAL
 static uint16_t colors[16];
 static uint16_t video[VIC2_DOTS * VIC2_ROWS_MOST];
 static bool fastTape;
@@ -434,13 +434,16 @@ static const struct {
 		const char* name;
 		uint32_t crc;
 	} files[5];
-} romFiles[3] = {
+} romFiles[4] = {
 	{ "BASIC (basic-901226-01.bin)", C64_BASIC_SIZE,
 		{ { "basic-901226-01.bin", 0xF833D117 }, { "basic.901226-01.bin", 0xF833D117 }, { "901226-01.u3", 0xF833D117 }, { "basic", 0xF833D117 }, { NULL, 0 } } },
 	{ "the KERNAL (kernal-901227-03.bin)", C64_KERNAL_SIZE,
 		{ { "kernal-901227-03.bin", 0xDBE3E7C7 }, { "kernal.901227-03.bin", 0xDBE3E7C7 }, { "901227-03.u4", 0xDBE3E7C7 }, { "kernal", 0xDBE3E7C7 }, { NULL, 0 } } },
 	{ "the characters (chargen-901225-01.bin)", C64_CHARS_SIZE,
 		{ { "chargen-901225-01.bin", 0xEC4272EE }, { "characters.901225-01.bin", 0xEC4272EE }, { "901225-01.u5", 0xEC4272EE }, { "chargen", 0xEC4272EE }, { NULL, 0 } } },
+	// (its cartridges run on it where it's there: one won't start on a C64)
+	{ "the C64GS's KERNAL (kernal-390852-01.bin)", C64_KERNAL_SIZE,
+		{ { "kernal-390852-01.bin", 0x505365D4 }, { "kernal.390852-01.bin", 0x505365D4 }, { "390852-01.u4", 0x505365D4 }, { NULL, 0 } } },
 };
 
 static uint8_t* loadRom(int which) {
@@ -461,7 +464,7 @@ static uint8_t* loadRom(int which) {
 }
 
 static void loadRoms(void) {
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		free(roms[i]);
 		roms[i] = loadRom(i);
 	}
@@ -528,7 +531,7 @@ static void unload(void) {
 	free(program);
 	program = NULL;
 	c64.program = NULL;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		free(roms[i]);
 		roms[i] = NULL;
 	}
@@ -573,6 +576,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		} else {
 			free(data);
 		}
+	}
+	if (c64.cart.type == CART_GAME_SYSTEM && roms[3]) {
+		c64.roms.kernal = roms[3];
 	}
 	if (!c64Runs(&c64)) {
 		int missing = 0;
