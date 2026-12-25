@@ -195,6 +195,13 @@ int main(int argc, char** argv) {
 		c64Pads(o, first, second);
 		for (; n >= traceAt && traceCount; traceCount--) {
 			const struct M6502* const c = &o->m.cpu;
+			// (The system's own ROMs aren't looked into: docs/ROMS.md)
+			unsigned const part = c->pc >> 13;
+			const uint8_t* const page = o->reads[c->pc >> 12];
+			if (page && (part == 7 ? page == o->roms.kernal + (c->pc & 0x1000) : part == 5 && page == o->roms.basic + (c->pc & 0x1000))) {
+				c64Step(o);
+				continue;
+			}
 			uint8_t code[3];
 			for (unsigned i = 0; i < 3; i++) {
 				unsigned const a = (c->pc + i) & 0xFFFF;
