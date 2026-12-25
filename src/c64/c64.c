@@ -403,6 +403,7 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 #define M6502_RD(o, a) cpuRead(o, a)
 #define M6502_WR(o, a, v) cpuWrite(o, a, v)
 #define M6502_CMOS 0
+#define M6502_NMI_HELD 1
 #include "m6502.inc"
 
 // --- The machine
