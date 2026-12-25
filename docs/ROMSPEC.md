@@ -66,9 +66,25 @@ them. A routine longer than its gap is a JMP there.
 
 ## Tape
 
-LOAD, and the header, data and end-of-tape blocks of the standard tape format, each held twice, with their check bytes. The
-guide has no pulse lengths. Those are measured from the .tap files themselves: an ordinary tape's first block has three
-lengths of pulse, and tests/ gets a list of them, with the bits and bytes they make, before this part is written.
+LOAD, and the header, data and end-of-tape blocks of the standard tape format, each held twice, with their check bytes.
+
+The guide has no pulse lengths. These were measured from ordinary tapes' .tap files, whose every byte and check byte
+decodes with them. A pulse is the time from one falling edge at the port to the next, in cycles of a PAL machine:
+
+| Pulse | Cycles | Read as this between |
+|---|---|---|
+| Short (S) | 384 | up to 456 |
+| Medium (M) | 528 | 456 to 608 |
+| Long (L) | 688 | 608 to 900 |
+
+- A byte is 20 pulses: L M, then its eight bits from the lowest, then a bit that makes the number of 1s odd. A 0 is S M and
+  a 1 is M S.
+- A block is held twice. Each copy is nine countdown bytes, 89 to 81 (hex) in the first copy and 09 to 01 in the second,
+  then the data, then a byte that is all the data bytes exclusive-ored together. After it comes one L, then shorts.
+- Before the first copy there are 27,136 shorts for a header, 5,376 for the data after it. Between the copies there is the L
+  and 80 shorts; after the second copy the L and 79 shorts. Then silence: about 320,000 cycles after a header.
+- A header block's data is 192 bytes, the first of them its kind: 1 for a program that can move, 3 for one that can't.
+- Real tapes run a few percent fast or slow, and change speed as they play, so a loader has to follow the leader's own speed.
 
 ## BASIC (PRG, chapters 1 and 2, and appendices)
 
