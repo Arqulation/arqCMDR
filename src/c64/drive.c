@@ -232,8 +232,8 @@ static void diskOut(struct Drive* d, uint8_t v) {
 		s->speed = speed;
 	}
 	s->motor = motor;
-	unsigned const by = (v - s->phase) & STEPS;
-	s->phase = v & STEPS;
+	// (The stepper motor's four coils hold the head at every fourth half track, and pull it there from one beside)
+	unsigned const by = (v - s->half) & STEPS;
 	if (motor && (by == 1 || by == 3)) {
 		driveFlush(d);
 		if (by == 1) {
@@ -353,16 +353,23 @@ void driveDisk(struct Drive* d, struct ArqDisk* disk) {
 	seek(d);
 }
 
-// (Whether the next instruction is one that looks at the serial bus, or moves its lines, in its fourth cycle)
-static bool looksAtBus(const struct Drive* d) {
-	const struct DriveState* const s = &d->s;
-	unsigned const at = s->cpu.pc + 2u;
-	uint8_t const page = at & 0x8000 ? d->rom[at & 0x3FFF] : at & 0x1800 ? 0 : s->ram[at & 0x7FF];
-	return (page & 0x9C) == 0x18;
+static uint8_t peek(const struct Drive* d, unsigned a) {
+	return a & 0x8000 ? d->rom[a & 0x3FFF] : a & 0x1800 ? 0 : d->s.ram[a & 0x7FF];
+}
+
+// How long the next instruction needs for its part on the serial bus, in halves of a cycle, or 0 when it has none: a read looks at the
+// lines in the middle of its fourth cycle, and a write moves them at the end of it
+static unsigned busHalves(const struct Drive* d) {
+	unsigned const pc = d->s.cpu.pc;
+	if ((peek(d, pc + 2) & 0x9C) != 0x18) {
+		return 0;
+	}
+	uint8_t const op = peek(d, pc);
+	return op == 0x8D || op == 0x8E || op == 0x8C ? 8 : 7;
 }
 
 // The drive is run up to each time the computer looks at the bus or changes it. An instruction that would do its own part after that waits.
-void driveRun(struct Drive* d, uint64_t cycles) {
+void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
 	struct DriveState* const s = &d->s;
 	if (!d->rom) {
 		return;
@@ -370,10 +377,17 @@ void driveRun(struct Drive* d, uint64_t cycles) {
 	// (part is how far the computer is ahead of the drive's clock, so it can be a few of the drive's cycles below 0)
 	int64_t ahead = (int64_t) s->part + (int64_t) (cycles * d->ratio);
 	while (ahead > 0) {
-		if (ahead < (int64_t) 4 << 32 && looksAtBus(d)) {
-			break;
+		if (ahead < (int64_t) 5 << 32) {
+			// (The computer's look is in the middle of its cycle too)
+			unsigned const halves = busHalves(d);
+			if (halves && ahead < (int64_t) (halves + looks) << 31) {
+				break;
+			}
 		}
 		uint64_t const before = s->clock;
+#ifdef DRIVE_TRACE
+		DRIVE_TRACE(d);
+#endif
 		dosStep(d, &s->cpu);
 		ahead -= (int64_t) ((s->clock - before) << 32);
 	}
@@ -388,7 +402,7 @@ void driveLoaded(struct Drive* d) {
 	viaSerialLoaded(&s->via[0]);
 	viaDiskLoaded(&s->via[1]);
 	s->half = s->half < ARQ_DISK_CYLINDERS ? s->half : ARQ_DISK_CYLINDERS - 1;
-	s->phase &= STEPS, s->speed &= 3, s->since &= 3, s->bits &= 7, s->shift &= 0x3FF;
+	s->speed &= 3, s->since &= 3, s->bits &= 7, s->shift &= 0x3FF;
 	s->motor = s->motor != 0, s->writes = s->writes != 0, s->flux = s->flux != 0;
 	s->outBits = s->outBits < OUT_MOST ? s->outBits : 0;
 	// Times a crafted state has wrong

@@ -270,12 +270,12 @@ static void keysChanged(struct C64* o) {
 
 // The serial bus: anyone can pull its lines low. The drive is run only as far as the computer has come each time that one looks at
 // them or changes them.
-static void serialLines(struct C64* o) {
+static void serialLines(struct C64* o, bool looks) {
 	struct C64Machine* const m = &o->m;
 	uint8_t const out = (uint8_t) (m->cia[1].pra & m->cia[1].ddra);
 	uint8_t low = (uint8_t) ((out & 8 ? SERIAL_ATN : 0) | (out & 0x10 ? SERIAL_CLOCK : 0) | (out & 0x20 ? SERIAL_DATA : 0));
 	if (o->drive.rom) {
-		driveRun(&o->drive, m->clock - m->driveAt);
+		driveRun(&o->drive, m->clock - m->driveAt, looks);
 		m->driveAt = m->clock;
 		driveLines(&o->drive, low);
 		low |= drivePulls(&o->drive);
@@ -347,7 +347,7 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 			keysChanged(o);
 			noteLook(o, reg);
 		} else if (n && reg == CIA_PRA && o->drive.rom) {
-			serialLines(o);
+			serialLines(o, true);
 		}
 		uint8_t v = ciaRead(&m->cia[n], reg);
 		if (!n && reg <= CIA_PRB) {
@@ -394,7 +394,7 @@ static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t
 			if (!n) {
 				keysChanged(o);
 			} else {
-				serialLines(o);
+				serialLines(o, false);
 				map(o);
 			}
 		}
@@ -533,7 +533,7 @@ static void restart(struct C64* o) {
 	m->cpu.irq = 0;
 	m->driveAt = m->clock;
 	driveReset(&o->drive);
-	serialLines(o);
+	serialLines(o, false);
 	keysChanged(o);
 	for (unsigned n = 0; n < 2; n++) {
 		m->ciaAt[n] = m->clock;
@@ -658,7 +658,7 @@ void c64Frame(struct C64* o) {
 	judgeLooks(m);
 	sidSync(o);
 	if (o->drive.rom) {
-		serialLines(o);
+		serialLines(o, false);
 	}
 	if (o->tape && !m->play) {
 		pressPlay(o);

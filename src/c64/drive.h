@@ -37,7 +37,7 @@ struct DriveState {
 	uint32_t outBits;
 	uint8_t lines;             // what the computer pulls low
 	uint8_t half;              // the head's half track
-	uint8_t phase, motor, speed, writes;
+	uint8_t motor, speed, writes;
 	uint8_t flux;              // whether there's one at fluxAt, or only more silence
 	uint8_t since;             // bits since the last flux, 0 to 3
 	uint8_t bits;              // of the byte that comes in or goes out
@@ -61,8 +61,8 @@ void drivePower(struct Drive* d, double computerHz);
 void driveReset(struct Drive* d);
 // Changes the disk, as a person would
 void driveDisk(struct Drive* d, struct ArqDisk* disk);
-// Runs it through so many of the computer's cycles
-void driveRun(struct Drive* d, uint64_t cycles);
+// Runs it through so many of the computer's cycles, to where the computer looks at the bus or else changes it
+void driveRun(struct Drive* d, uint64_t cycles, bool looks);
 // What the computer pulls low from now on, and what the drive does
 void driveLines(struct Drive* d, uint8_t low);
 uint8_t drivePulls(const struct Drive* d);
