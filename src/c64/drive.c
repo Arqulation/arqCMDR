@@ -103,8 +103,13 @@ static void nextFlux(struct Drive* d) {
 	s->flux = 0;
 	for (unsigned n = 0; n < 64 && !s->flux; n++) {
 		uint32_t ends;
+		uint32_t const cell = s->at.cell;
 		s->flux = (uint8_t) arqDiskNext(d->track, &s->at, &ends);
 		s->fluxAt = s->turnAt + (uint64_t) ends * NS_OVER / NS_NUMBER;
+		// (Noise comes at any time in its cell, and what follows it is then read a cell sooner or later)
+		if (s->flux && d->track->weak && d->track->weak[cell >> 3] >> (~cell & 7) & 1) {
+			s->fluxAt -= (uint64_t) cellTicks(s) * (s->at.random >> 20 & 15) / 16;
+		}
 		if (ends == ARQ_DISK_TURN) {
 			s->turnAt += TURN;
 		}
