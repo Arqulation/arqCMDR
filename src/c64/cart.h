@@ -15,14 +15,14 @@ enum CartType {
 	CART_PLAIN = 0, CART_ACTION_REPLAY = 1, CART_POWER = 2, CART_FINAL_3 = 3, CART_SIMONS_BASIC = 4, CART_OCEAN = 5, CART_EXPERT = 6,
 	CART_FUN_PLAY = 7, CART_SUPER_GAMES = 8, CART_ATOMIC_POWER = 9, CART_FASTLOAD = 10, CART_WESTERMANN = 11, CART_REX = 12,
 	CART_FINAL_1 = 13, CART_MAGIC_FORMEL = 14, CART_GAME_SYSTEM = 15, CART_WARP_SPEED = 16, CART_DINAMIC = 17, CART_ZAXXON = 18,
-	CART_MAGIC_DESK = 19, CART_SNAPSHOT_5 = 20, CART_COMAL_80 = 21, CART_STRUCTURED_BASIC = 22, CART_EASYFLASH = 32, CART_KINGSOFT = 54,
+	CART_MAGIC_DESK = 19, CART_SNAPSHOT_5 = 20, CART_COMAL_80 = 21, CART_STRUCTURED_BASIC = 22, CART_EASYFLASH = 32, CART_RETRO_REPLAY = 36, CART_KINGSOFT = 54,
 	CART_RGCD = 57, CART_GMOD2 = 60, CART_MAX_BASIC = 61, CART_NONE = 0xFF,
 };
 
 // The two lines that say what the computer's memory shows, each 1 when the cartridge leaves it alone
 enum { CART_GAME = 1, CART_EXROM = 2, CART_OFF = 3, CART_8K = 1, CART_16K = 0, CART_ULTIMAX = 2 };
 
-enum { CART_HALF = 0x2000, CART_BANK = 2 * CART_HALF, CART_BANKS_MOST = 64, CART_RAM = 0x2000 };
+enum { CART_HALF = 0x2000, CART_BANK = 2 * CART_HALF, CART_BANKS_MOST = 64, CART_RAM = 0x2000, CART_RAMS = 4 };
 
 // What's saved
 struct CartState {
@@ -31,11 +31,14 @@ struct CartState {
 	uint8_t control;        // the board's register, as last written
 	uint8_t off;            // it takes no more notice until a reset
 	uint8_t ramLow;         // its RAM is at ROML
+	uint8_t ramHigh;        // its RAM is at ROMH
+	uint8_t ramBank;        // which 8 KB of it
+	uint8_t control2, written;  // the Retro Replay's second register, and whether it's been written
 	uint8_t atKernal;       // ROMH is at E000 for the CPU, with the rest of the memory as if no cartridge was there
 	uint8_t portControl[2]; // Magic Formel's
 	uint8_t nmi;
 	uint64_t charged;       // when Fastload's capacitor turns its ROM off
-	uint8_t ram[CART_RAM];
+	uint8_t ram[CART_RAM * CART_RAMS];
 };
 
 struct Cart {
@@ -63,6 +66,7 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 // A read of ROML, for a board that watches them
 void cartReadLow(const struct Cart* c, struct CartState* s, unsigned address, uint64_t clock);
 
+static inline uint8_t* cartRam(struct CartState* s) { return s->ram + (size_t) s->ramBank * CART_RAM; }
 static inline const uint8_t* cartLow(const struct Cart* c, const struct CartState* s) { return c->rom + (size_t) s->low * CART_BANK; }
 static inline const uint8_t* cartHigh(const struct Cart* c, const struct CartState* s) { return c->rom + (size_t) s->high * CART_BANK + CART_HALF; }
 

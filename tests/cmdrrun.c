@@ -6,6 +6,7 @@
 //   -f N        frames to run (600)          -n          an NTSC C64
 //   -s N        save a picture every N frames, or only at the end
 //   -o NAME     where: NAME-000600.ppm       -w FILE     the sound, as 16-bit samples
+//   -g FILE     a program to load and run with the cartridge there
 //   -t TEXT     type it once BASIC is ready  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
 //   -h          a hash of every picture and all the sound, for comparing builds
 //   -e          stop when the program writes to D7FF, as test programs do: 0 is a pass
@@ -99,7 +100,7 @@ static void screen(const struct C64* o, const char* name) {
 }
 
 int main(int argc, char** argv) {
-	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL;
+	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
 	unsigned traceAt = 0, traceCount = 0;
 	bool ends = false;
@@ -126,6 +127,7 @@ int main(int argc, char** argv) {
 		case 's': every = (unsigned) atoi(v); break;
 		case 'o': name = v; break;
 		case 'c': compare = v; break;
+		case 'g': with = v; break;
 		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
 		case 'v': video = atoi(v) & 3; break;
 		case 'm': sidModel = atoi(v) == 8580 ? SID_8580 : SID_6581; break;
@@ -169,6 +171,9 @@ int main(int argc, char** argv) {
 			fprintf(stderr, "%s\n", wrong);
 			return 1;
 		}
+	}
+	if (with) {
+		o->program = load(with, &o->programSize);
 	}
 	if (o->cart.type == CART_GAME_SYSTEM) {
 		uint8_t* const own = rom(argv[1], "kernal-390852-01.bin", C64_KERNAL_SIZE);

@@ -26,7 +26,7 @@ static unsigned startLines(enum CartType type, unsigned said) {
 	case CART_OCEAN: case CART_POWER: case CART_SUPER_GAMES: case CART_WESTERMANN: case CART_FINAL_1: case CART_FINAL_3: case CART_WARP_SPEED:
 	case CART_ZAXXON: case CART_COMAL_80: case CART_KINGSOFT: return CART_16K;
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_SIMONS_BASIC: case CART_FUN_PLAY: case CART_FASTLOAD: case CART_REX:
-	case CART_GAME_SYSTEM: case CART_DINAMIC: case CART_MAGIC_DESK: case CART_STRUCTURED_BASIC: case CART_RGCD: case CART_GMOD2: return CART_8K;
+	case CART_GAME_SYSTEM: case CART_DINAMIC: case CART_MAGIC_DESK: case CART_STRUCTURED_BASIC: case CART_RGCD: case CART_GMOD2: case CART_RETRO_REPLAY: return CART_8K;
 	case CART_SNAPSHOT_5: case CART_EASYFLASH: case CART_MAX_BASIC: return CART_ULTIMAX;
 	case CART_EXPERT: case CART_MAGIC_FORMEL: return CART_OFF;
 	default: return CART_NONE;
@@ -52,7 +52,7 @@ static bool putChip(struct Cart* c, unsigned bank, unsigned address, const uint8
 	} else if (!low || address >= 0x8000) {
 		put(at + (low ? 0 : CART_HALF), data, size);
 	}
-	if (low && size == CART_HALF && (c->type == CART_OCEAN || c->type == CART_ACTION_REPLAY || c->type == CART_ATOMIC_POWER)) {
+	if (low && size == CART_HALF && (c->type == CART_OCEAN || c->type == CART_ACTION_REPLAY || c->type == CART_ATOMIC_POWER || c->type == CART_RETRO_REPLAY)) {
 		put(at + CART_HALF, data, size);  // (a ROM that's at both)
 	}
 	c->banks = bank >= c->banks ? bank + 1 : c->banks;
@@ -190,6 +190,8 @@ void cartLoaded(const struct Cart* c, struct CartState* s) {
 	s->high = c->rom ? s->high & (c->banks - 1) : 0;
 	s->nmi = s->nmi != 0;
 	s->ramLow = s->ramLow != 0;
+	s->ramHigh = s->ramHigh != 0;
+	s->ramBank &= CART_RAMS - 1;
 	s->atKernal = c->type == CART_MAGIC_FORMEL && s->atKernal;
 }
 
@@ -198,18 +200,60 @@ static void bank(const struct Cart* c, struct CartState* s, unsigned low, unsign
 	s->high = (uint8_t) (high & (c->banks - 1));
 }
 
-// The Action Replay's register, and Atomic Power's
-static void writeReplay(const struct Cart* c, struct CartState* s, uint8_t data) {
-	if (s->off) {
-		return;
-	}
-	s->control = data;
-	s->off = data >> 2 & 1;
-	unsigned const n = data >> 3 & 3;
+// The Action Replay's register, and those of the boards after it. What each shows with 22 written is as measured on real ones
+// (the test suite's nordicpower/readme.txt).
+static void replayMap(const struct Cart* c, struct CartState* s) {
+	uint8_t const data = s->control;
+	bool const retro = c->type == CART_RETRO_REPLAY;
+	unsigned const n = (data >> 3 & 3) | (retro ? (data >> 5 & 4) | (s->control2 >> 2 & 8) : 0);
 	bank(c, s, n, n);
+	s->ramBank = (uint8_t) (retro ? n & 3 : 0);
 	s->ramLow = data >> 5 & 1;
+	s->ramHigh = 0;
 	s->lines = (uint8_t) ((data & 1 ? 0 : CART_GAME) | (data & 2 ? CART_EXROM : 0));
+	if ((data & 0x23) == 0x22) {
+		if (c->type == CART_ATOMIC_POWER || (retro && c->subtype == 1)) {
+			// ROM at 8000 and RAM at A000
+			s->lines = CART_16K;
+			s->ramLow = 0;
+			s->ramHigh = 1;
+		} else if (retro) {
+			s->ramLow = 0;
+		}
+	}
 }
+
+static void writeReplay(const struct Cart* c, struct CartState* s, uint8_t data) {
+	if (!s->off) {
+		s->control = data;
+		s->off = data >> 2 & 1;
+		replayMap(c, s);
+	}
+}
+
+enum { RETRO_BANKS_IO = 2, RETRO_NO_FREEZE = 4, RETRO_REU = 0x40, RETRO_ONCE = RETRO_BANKS_IO | RETRO_NO_FREEZE | RETRO_REU };
+
+// Its second register: three of its bits can be written only once
+static void writeRetro2(const struct Cart* c, struct CartState* s, uint8_t data) {
+	if (!s->off) {
+		s->control2 = s->written ? (uint8_t) ((data & ~RETRO_ONCE) | (s->control2 & RETRO_ONCE)) : data;
+		s->written = 1;
+		s->control = (uint8_t) ((s->control & ~0x98) | (data & 0x98));
+		replayMap(c, s);
+	}
+}
+
+// Where in the RAM or ROM the Retro Replay's I/O pages look: DF00's is 9F00, or with room left for a RAM expansion, DE00's is 9E00
+static bool retroIo(const struct CartState* s, unsigned address, unsigned* at) {
+	bool const second = address & 0x100;
+	if (s->off || second == (s->control2 & RETRO_REU ? 1 : 0)) {
+		return false;
+	}
+	*at = 0x1E00 | (address & 0x1FF);
+	return true;
+}
+
+static uint8_t* retroRam(struct CartState* s) { return s->ram + (s->control2 & RETRO_BANKS_IO ? s->ramBank * (size_t) CART_RAM : 0); }
 
 // Magic Formel's registers are a 6821's, two ports of 6 and 7 lines. Address lines 6 and 7 pick the register, and what's written
 // is the address's low 6 bits, with the data's bit 1 as port B's last line. Worked out from what the cartridge's own program does:
@@ -234,10 +278,23 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER:
 		if (!second) {
 			writeReplay(c, s, data);
-		} else if (s->ramLow && !s->off) {
+		} else if (s->control & 0x20 && !s->off) {
 			s->ram[0x1F00 | (address & 0xFF)] = data;
 		}
 		break;
+	case CART_RETRO_REPLAY: {
+		unsigned at;
+		if ((address & 0x1FE) == 0) {
+			if (address & 1) {
+				writeRetro2(c, s, data);
+			} else {
+				writeReplay(c, s, data);
+			}
+		} else if (s->control & 0x20 && retroIo(s, address, &at)) {
+			retroRam(s)[at] = data;
+		}
+		break;
+	}
 	case CART_FINAL_3:
 		if ((address & 0x1FF) == 0x1FF && !s->off) {
 			bank(c, s, data & 3, data & 3);
@@ -348,7 +405,14 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 	bool const second = address & 0x100;
 	switch (c->type) {
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER:
-		return !second || s->off ? bus : s->ramLow ? s->ram[0x1F00 | (address & 0xFF)] : cartLow(c, s)[0x1F00 | (address & 0xFF)];
+		return !second || s->off ? bus : (s->control & 0x20 ? s->ram : cartLow(c, s))[0x1F00 | (address & 0xFF)];
+	case CART_RETRO_REPLAY: {
+		unsigned at;
+		if ((address & 0x1FE) == 0 && !s->off) {
+			return (uint8_t) ((s->control & 0x98) | (s->control2 & (RETRO_BANKS_IO | RETRO_REU | 0x20)));
+		}
+		return retroIo(s, address, &at) ? (s->control & 0x20 ? retroRam(s) : cartLow(c, s))[at] : bus;
+	}
 	case CART_FINAL_3: case CART_WARP_SPEED: case CART_FINAL_1: {
 		uint8_t const v = cartLow(c, s)[0x1E00 | (address & 0x1FF)];
 		if (c->type == CART_FINAL_1) {

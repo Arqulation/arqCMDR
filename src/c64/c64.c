@@ -50,8 +50,8 @@ static void map(struct C64* o) {
 	unsigned const port = portPins(o);
 	bool const loram = port & 1, hiram = port & 2, charen = port & 4;
 	bool const game = m->cart.lines & CART_GAME, exrom = m->cart.lines & CART_EXROM;
-	const uint8_t* const low = o->cart.rom ? (m->cart.ramLow ? m->cart.ram : cartLow(&o->cart, &m->cart)) : NULL;
-	const uint8_t* const high = o->cart.rom ? cartHigh(&o->cart, &m->cart) : NULL;
+	const uint8_t* const low = o->cart.rom ? (m->cart.ramLow ? cartRam(&m->cart) : cartLow(&o->cart, &m->cart)) : NULL;
+	const uint8_t* const high = o->cart.rom ? (m->cart.ramHigh ? cartRam(&m->cart) : cartHigh(&o->cart, &m->cart)) : NULL;
 	for (unsigned n = 0; n < 16; n++) {
 		o->reads[n] = o->writes[n] = m->ram + 0x1000 * n;
 	}
@@ -63,7 +63,7 @@ static void map(struct C64* o) {
 		if (low) {
 			o->reads[8] = low, o->reads[9] = low + 0x1000;
 			if (m->cart.ramLow) {
-				o->writes[8] = m->cart.ram, o->writes[9] = m->cart.ram + 0x1000;
+				o->writes[8] = cartRam(&m->cart), o->writes[9] = o->writes[8] + 0x1000;
 			}
 		}
 		if (high) {
@@ -75,6 +75,9 @@ static void map(struct C64* o) {
 		}
 		if (!game && hiram) {
 			o->reads[10] = high, o->reads[11] = high ? high + 0x1000 : NULL;
+			if (m->cart.ramHigh) {
+				o->writes[10] = cartRam(&m->cart), o->writes[11] = o->writes[10] + 0x1000;
+			}
 		} else if (game && hiram && loram) {
 			o->reads[10] = o->roms.basic, o->reads[11] = o->roms.basic ? o->roms.basic + 0x1000 : NULL;
 		}
@@ -405,7 +408,7 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 	} else if (__builtin_expect(page != NULL, 1)) {
 		page[a & 0xFFF] = v;
 		if (__builtin_expect(m->cart.ramLow, 0) && a >> 13 == 4) {
-			m->cart.ram[a & 0x1FFF] = v;
+			cartRam(&m->cart)[a & 0x1FFF] = v;
 		}
 	} else if (a >> 12 == 13 && o->io) {
 		writeIo(o, a, v);
