@@ -7,6 +7,8 @@
 //   -s N        save a picture every N frames, or only at the end
 //   -o NAME     where: NAME-000600.ppm       -w FILE     the sound, as 16-bit samples
 //   -g FILE     a program to load and run with the cartridge there
+//   -k N:KEY    hold a key (its number in c64.h) for 10 frames from frame N
+//   -z N        press a freezer cartridge's button at frame N
 //   -t TEXT     type it once BASIC is ready  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
 //   -h          a hash of every picture and all the sound, for comparing builds
 //   -e          stop when the program writes to D7FF, as test programs do: 0 is a pass
@@ -102,6 +104,7 @@ static void screen(const struct C64* o, const char* name) {
 int main(int argc, char** argv) {
 	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
+	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
 	bool ends = false;
 	int video = C64_PAL, sidModel = SID_6581;
@@ -127,6 +130,8 @@ int main(int argc, char** argv) {
 		case 's': every = (unsigned) atoi(v); break;
 		case 'o': name = v; break;
 		case 'c': compare = v; break;
+		case 'k': sscanf(v, "%u:%u", &keyAt, &key); break;
+		case 'z': freezeAt = (unsigned) atoi(v); break;
 		case 'g': with = v; break;
 		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
 		case 'v': video = atoi(v) & 3; break;
@@ -201,6 +206,10 @@ int main(int argc, char** argv) {
 			}
 		}
 		c64Pads(o, first, second);
+		if (keyAt && n >= keyAt && n <= keyAt + 10) {
+			c64Key(o, (enum C64Key) key, n < keyAt + 10);
+		}
+		c64Key(o, C64_KEY_FREEZE, freezeAt && n >= freezeAt && n < freezeAt + 5);
 		for (; n >= traceAt && traceCount; traceCount--) {
 			const struct M6502* const c = &o->m.cpu;
 			// (The system's own ROMs aren't looked into: docs/ROMS.md)

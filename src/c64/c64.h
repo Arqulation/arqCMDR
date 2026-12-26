@@ -43,6 +43,8 @@ enum C64Key {
 	C64_KEY_1, C64_KEY_LEFT_ARROW, C64_KEY_CONTROL, C64_KEY_2, C64_KEY_SPACE, C64_KEY_COMMODORE, C64_KEY_Q, C64_KEY_STOP,
 	C64_KEYS,
 	C64_KEY_RESTORE = C64_KEYS,  // not in the matrix: it's on the CPU's NMI
+	C64_KEY_FREEZE,              // the button on a freezer cartridge
+	C64_KEYS_ALL,
 };
 
 // A joystick's lines; held is 1
@@ -65,6 +67,7 @@ struct C64Machine {
 	uint8_t portHeld;          // its lines that nothing drives, which hold what they last were until portFades
 	uint64_t portFades;
 	uint8_t nmiLine, restore, penLine;
+	uint8_t freeze;            // the freezer cartridge's button is held
 	uint8_t cpuBus;
 	uint8_t keys[8];           // a byte for each of port A's lines
 	uint8_t pads[2];           // the joysticks in ports 1 and 2
@@ -95,6 +98,7 @@ struct C64 {
 	size_t samples;
 	// What the CPU and the VIC-II see in each 4 KB, made from the port, the cartridge and CIA 2; NULL is not memory
 	const uint8_t* reads[16];
+	const uint8_t* last;       // the last of reads, while that's watched
 	uint8_t* writes[16];
 	const uint8_t* vicReads[4];
 	bool io;

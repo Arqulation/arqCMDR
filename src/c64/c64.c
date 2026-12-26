@@ -94,6 +94,11 @@ static void map(struct C64* o) {
 			o->reads[14] = high, o->reads[15] = high + 0x1000;
 		}
 	}
+	// (While the CPU is on its way to a freezer's NMI, its reads of the last 4 KB are watched)
+	o->last = o->reads[15];
+	if (m->cart.freezing) {
+		o->reads[15] = NULL;
+	}
 	// The VIC-II's 16 KB, with the characters in two of the four
 	unsigned const bank = ~ciaPortA(&m->cia[1]) & 3;
 	for (unsigned n = 0; n < 4; n++) {
@@ -372,6 +377,14 @@ static inline void tick(struct C64* o) {
 
 static inline void c6510Sample(struct M6502* c);
 
+static __attribute__((noinline)) uint8_t readLast(struct C64* o, unsigned a) {
+	if (o->m.cart.freezing && a == 0xFFFA) {
+		cartFreeze(&o->cart, &o->m.cart);
+		map(o);
+	}
+	return o->last ? o->last[a & 0xFFF] : o->m.vic.bus;
+}
+
 static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	struct C64Machine* const m = &o->m;
 	o->at = a;
@@ -392,7 +405,7 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 			map(o);
 		}
 	} else {
-		v = a >> 12 == 13 && o->io ? readIo(o, a) : m->vic.bus;
+		v = a >> 12 == 13 && o->io ? readIo(o, a) : a >> 12 == 15 ? readLast(o, a) : m->vic.bus;
 	}
 	return m->cpuBus = v;
 }
@@ -407,7 +420,7 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 		writePort(o, a, v);
 	} else if (__builtin_expect(page != NULL, 1)) {
 		page[a & 0xFFF] = v;
-		if (__builtin_expect(m->cart.ramLow, 0) && a >> 13 == 4) {
+		if (__builtin_expect(m->cart.ramLow, 0) && a >> 13 == 4 && !o->cart.ramShut) {
 			cartRam(&m->cart)[a & 0x1FFF] = v;
 		}
 	} else if (a >> 12 == 13 && o->io) {
@@ -564,6 +577,12 @@ void c64Key(struct C64* o, enum C64Key key, bool held) {
 	if (key == C64_KEY_RESTORE) {
 		m->restore = held;
 		setNmi(m, NMI_RESTORE, held);
+	} else if (key == C64_KEY_FREEZE) {
+		if (held && !m->freeze && cartPress(&o->cart, &m->cart)) {
+			setNmi(m, NMI_CART, true);
+			map(o);
+		}
+		m->freeze = held;
 	} else if (key < C64_KEYS) {
 		uint8_t const bit = (uint8_t) (1 << (key & 7));
 		m->keys[key >> 3] = (uint8_t) (held ? m->keys[key >> 3] | bit : m->keys[key >> 3] & ~bit);
@@ -629,7 +648,7 @@ void c64Loaded(struct C64* o) {
 		m->todDue = m->clock;
 	}
 	m->todPart %= videos[o->video].mains;
-	m->play = m->play != 0, m->restore = m->restore != 0;
+	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0;
 	m->tapeOver = m->tapeOver != 0, m->tapeLevel = m->tapeLevel != 0;
 	if (o->tape) {
 		arqTapeLoaded(o->tape, &m->tape);

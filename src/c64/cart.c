@@ -162,6 +162,7 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		c->start = CART_8K;
 	}
 	c->ultimax = c->start == CART_ULTIMAX;
+	c->ramShut = c->type == CART_RETRO_REPLAY && c->subtype == 0;
 	c->watchesLow = c->type == CART_ZAXXON || c->type == CART_FASTLOAD;
 	return true;
 }
@@ -192,7 +193,9 @@ void cartLoaded(const struct Cart* c, struct CartState* s) {
 	s->ramLow = s->ramLow != 0;
 	s->ramHigh = s->ramHigh != 0;
 	s->ramBank &= CART_RAMS - 1;
-	s->atKernal = c->type == CART_MAGIC_FORMEL && s->atKernal;
+	s->atKernal = s->atKernal != 0;
+	s->freezing = s->freezing != 0;
+	s->frozen = s->frozen != 0;
 }
 
 static void bank(const struct Cart* c, struct CartState* s, unsigned low, unsigned high) {
@@ -221,12 +224,25 @@ static void replayMap(const struct Cart* c, struct CartState* s) {
 			s->ramLow = 0;
 		}
 	}
+	// Until its program has said that it has seen the button, a board shows its ROM at E000 and nothing else, whatever is written:
+	// read from real Retro Replays and Nordic Replays (the test suite's rr-freeze)
+	s->atKernal = s->frozen;
+	if (s->frozen) {
+		s->lines = CART_OFF;
+		s->ramLow = s->ramHigh = 0;
+		if (retro && data & 0x20 && !(s->control2 & 2)) {
+			s->high &= 0xFC;
+		}
+	}
 }
 
 static void writeReplay(const struct Cart* c, struct CartState* s, uint8_t data) {
 	if (!s->off) {
 		s->control = data;
 		s->off = data >> 2 & 1;
+		if (data & 0x40) {
+			s->frozen = s->nmi = 0;
+		}
 		replayMap(c, s);
 	}
 }
@@ -246,7 +262,7 @@ static void writeRetro2(const struct Cart* c, struct CartState* s, uint8_t data)
 // Where in the RAM or ROM the Retro Replay's I/O pages look: DF00's is 9F00, or with room left for a RAM expansion, DE00's is 9E00
 static bool retroIo(const struct CartState* s, unsigned address, unsigned* at) {
 	bool const second = address & 0x100;
-	if (s->off || second == (s->control2 & RETRO_REU ? 1 : 0)) {
+	if (s->off || s->frozen || second == (s->control2 & RETRO_REU ? 1 : 0)) {
 		return false;
 	}
 	*at = 0x1E00 | (address & 0x1FF);
@@ -262,6 +278,9 @@ static void writeFormel(const struct Cart* c, struct CartState* s, unsigned addr
 	unsigned const port = address >> 7 & 1, value = address & 0x3F;
 	if (address & 0x40) {
 		s->portControl[port] = (uint8_t) value;
+		if (port && (value & 0x38) == 0x30) {
+			s->nmi = 0;  // (its line CB2 made low lets go of the NMI)
+		}
 	} else if (!(s->portControl[port] & 4)) {
 		return;  // (which lines are outputs: all of them, once its program has started)
 	} else if (!port) {
@@ -278,7 +297,7 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER:
 		if (!second) {
 			writeReplay(c, s, data);
-		} else if (s->control & 0x20 && !s->off) {
+		} else if (s->control & 0x20 && !s->off && !s->frozen) {
 			s->ram[0x1F00 | (address & 0xFF)] = data;
 		}
 		break;
@@ -350,6 +369,7 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 		break;
 	case CART_SNAPSHOT_5:
 		if (!second && !s->off) {
+			s->nmi = 0;
 			unsigned const n = (data >> 2 & 1) | (data >> 3 & 2) | (data >> 3 & 4);
 			bank(c, s, n, n);
 			s->ramLow = !(data & 10);
@@ -405,7 +425,7 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 	bool const second = address & 0x100;
 	switch (c->type) {
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER:
-		return !second || s->off ? bus : (s->control & 0x20 ? s->ram : cartLow(c, s))[0x1F00 | (address & 0xFF)];
+		return !second || s->off || s->frozen ? bus : (s->control & 0x20 ? s->ram : cartLow(c, s))[0x1F00 | (address & 0xFF)];
 	case CART_RETRO_REPLAY: {
 		unsigned at;
 		if ((address & 0x1FE) == 0 && !s->off) {
@@ -453,6 +473,43 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 		return bus;
 	case CART_GMOD2: return second ? bus : (uint8_t) (bus | 0x80);  // (its EEPROM's data line, with nothing written there)
 	default: return bus;
+	}
+}
+
+bool cartPress(const struct Cart* c, struct CartState* s) {
+	switch (c->type) {
+	case CART_RETRO_REPLAY:
+		if (s->control2 & RETRO_NO_FREEZE) {
+			return false;
+		}
+		break;
+	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_FINAL_3: case CART_SNAPSHOT_5: case CART_MAGIC_FORMEL: break;
+	default: return false;
+	}
+	s->freezing = s->nmi = 1;
+	return true;
+}
+
+void cartFreeze(const struct Cart* c, struct CartState* s) {
+	s->freezing = 0;
+	s->off = 0;
+	switch (c->type) {
+	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_RETRO_REPLAY:
+		s->control = 0;
+		s->frozen = 1;
+		replayMap(c, s);
+		break;
+	case CART_FINAL_3:
+		bank(c, s, 0, 0);
+		s->lines = CART_ULTIMAX;
+		break;
+	case CART_SNAPSHOT_5:
+		bank(c, s, 0, 0);
+		s->ramLow = 1;
+		s->lines = CART_ULTIMAX;
+		break;
+	case CART_MAGIC_FORMEL: s->atKernal = 1; break;  // (in the bank it was in: each has a program for this)
+	default: break;
 	}
 }
 

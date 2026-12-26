@@ -37,6 +37,8 @@ struct CartState {
 	uint8_t atKernal;       // ROMH is at E000 for the CPU, with the rest of the memory as if no cartridge was there
 	uint8_t portControl[2]; // Magic Formel's
 	uint8_t nmi;
+	uint8_t freezing;       // its button has been pressed, and the CPU hasn't come to its NMI yet
+	uint8_t frozen;         // an Action Replay's program hasn't said yet that it has seen the button
 	uint64_t charged;       // when Fastload's capacitor turns its ROM off
 	uint8_t ram[CART_RAM * CART_RAMS];
 };
@@ -50,6 +52,7 @@ struct Cart {
 	uint32_t crc;
 	char name[33];
 	bool ultimax;           // its program starts at reset without the computer's ROMs
+	bool ramShut;           // its RAM at ROML is written only in Ultimax mode; the computer's own is, otherwise
 	bool watchesLow;        // it wants to know of each read of ROML
 };
 
@@ -63,6 +66,10 @@ void cartLoaded(const struct Cart* c, struct CartState* s);
 // Reads and writes at DE00-DFFF. A read gives what's on the bus when the board leaves it alone.
 uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, uint8_t bus, uint64_t clock);
 void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, uint8_t data, uint64_t clock);
+// Its freeze button is pressed: false when it has none, or one that does nothing now. The CPU then gets an NMI, and cartFreeze is
+// for when it reads where that goes, which is when the board shows its own program.
+bool cartPress(const struct Cart* c, struct CartState* s);
+void cartFreeze(const struct Cart* c, struct CartState* s);
 // A read of ROML, for a board that watches them
 void cartReadLow(const struct Cart* c, struct CartState* s, unsigned address, uint64_t clock);
 

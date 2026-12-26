@@ -42,13 +42,14 @@ static unsigned showX, showY, showWidth, showHeight;
 // --- The options
 
 // A button can also push the stick up, which many games jump with
-enum { PUSH_UP = C64_KEY_RESTORE + 1 };
+enum { PUSH_UP = C64_KEYS_ALL };
 
 // The machine's keys as the options name them
 static const struct KeysName keyNames[] = {
 	{ "Space", C64_KEY_SPACE }, { "Return", C64_KEY_RETURN }, { "Joystick Up", PUSH_UP }, { "Run/Stop", C64_KEY_STOP }, { "F1", C64_KEY_F1 },
 	{ "F3", C64_KEY_F3 }, { "F5", C64_KEY_F5 }, { "F7", C64_KEY_F7 }, { "Commodore", C64_KEY_COMMODORE }, { "Control", C64_KEY_CONTROL },
-	{ "Shift", C64_KEY_LEFT_SHIFT }, { "Right Shift", C64_KEY_RIGHT_SHIFT }, { "Restore", C64_KEY_RESTORE }, { "Left Arrow", C64_KEY_LEFT_ARROW },
+	{ "Shift", C64_KEY_LEFT_SHIFT }, { "Right Shift", C64_KEY_RIGHT_SHIFT }, { "Restore", C64_KEY_RESTORE },
+	{ "Freeze Button", C64_KEY_FREEZE }, { "Left Arrow", C64_KEY_LEFT_ARROW },
 	{ "Up Arrow", C64_KEY_UP_ARROW }, { "Home", C64_KEY_HOME }, { "Delete", C64_KEY_DELETE }, { "Cursor Down", C64_KEY_DOWN },
 	{ "Cursor Right", C64_KEY_RIGHT }, { "0", C64_KEY_0 }, { "1", C64_KEY_1 }, { "2", C64_KEY_2 }, { "3", C64_KEY_3 }, { "4", C64_KEY_4 },
 	{ "5", C64_KEY_5 }, { "6", C64_KEY_6 }, { "7", C64_KEY_7 }, { "8", C64_KEY_8 }, { "9", C64_KEY_9 }, { "A", C64_KEY_A }, { "B", C64_KEY_B },
@@ -294,10 +295,10 @@ unsigned retro_get_region(void) {
 
 // --- Input
 
-static bool keysDown[C64_KEY_RESTORE + 1];
+static bool keysDown[C64_KEYS_ALL];
 
 static void press(int key) {
-	if (key >= 0 && key <= C64_KEY_RESTORE) {
+	if (key >= 0 && key < C64_KEYS_ALL) {
 		keysDown[key] = true;
 	}
 }
@@ -325,7 +326,7 @@ static const struct KeysHeld heldKeys[] = {
 	{ RETROK_SLASH, C64_KEY_SLASH, -1 }, { RETROK_RETURN, C64_KEY_RETURN, -1 }, { RETROK_KP_ENTER, C64_KEY_RETURN, -1 },
 	{ RETROK_SPACE, C64_KEY_SPACE, -1 }, { RETROK_LSHIFT, C64_KEY_LEFT_SHIFT, -1 }, { RETROK_RSHIFT, C64_KEY_RIGHT_SHIFT, -1 },
 	{ RETROK_TAB, C64_KEY_CONTROL, -1 }, { RETROK_LCTRL, C64_KEY_COMMODORE, -1 }, { RETROK_ESCAPE, C64_KEY_STOP, -1 },
-	{ RETROK_PAGEUP, C64_KEY_RESTORE, -1 }, { RETROK_F1, C64_KEY_F1, -1 }, { RETROK_F2, C64_KEY_F1, C64_KEY_LEFT_SHIFT },
+	{ RETROK_PAGEUP, C64_KEY_RESTORE, -1 }, { RETROK_PAGEDOWN, C64_KEY_FREEZE, -1 }, { RETROK_F1, C64_KEY_F1, -1 }, { RETROK_F2, C64_KEY_F1, C64_KEY_LEFT_SHIFT },
 	{ RETROK_F3, C64_KEY_F3, -1 }, { RETROK_F4, C64_KEY_F3, C64_KEY_LEFT_SHIFT }, { RETROK_F5, C64_KEY_F5, -1 },
 	{ RETROK_F6, C64_KEY_F5, C64_KEY_LEFT_SHIFT }, { RETROK_F7, C64_KEY_F7, -1 }, { RETROK_F8, C64_KEY_F7, C64_KEY_LEFT_SHIFT },
 	{ RETROK_DOWN, C64_KEY_DOWN, -1 }, { RETROK_UP, C64_KEY_DOWN, C64_KEY_RIGHT_SHIFT }, { RETROK_RIGHT, C64_KEY_RIGHT, -1 },
@@ -374,7 +375,7 @@ static void readInput(void) {
 			press(buttonKeys[i]);
 		}
 	}
-	for (int key = 0; key <= C64_KEY_RESTORE; key++) {
+	for (int key = 0; key < C64_KEYS_ALL; key++) {
 		c64Key(&c64, (enum C64Key) key, keysDown[key]);
 	}
 	c64Pads(&c64, lines[firstPort ? 1 : 0], lines[firstPort ? 0 : 1]);
