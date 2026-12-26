@@ -75,8 +75,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"with a cleaner sound.",
 		NULL, "audio", { { "6581", "6581" }, { "8580", "8580" }, { NULL, NULL } }, "6581" },
 	{ "arq_cmdr_port", "Joystick Port", NULL,
-		"The port controller 1 is in; controller 2 is in the other. Auto: port 2, which most games use. If a game doesn't "
-		"answer, try port 1.",
+		"The port controller 1 is in; controller 2 is in the other. Auto: the port the game is seen to read. If "
+		"a game doesn't answer, try the other.",
 		NULL, "input", { { "auto", "Auto" }, { "1", "Port 1" }, { "2", "Port 2" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_osk", "On-Screen Keyboard", NULL,
 		"Select opens a keyboard over the picture. A presses a key, Y holds one down until it's pressed again.",
@@ -135,7 +135,7 @@ static const struct {
 enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
 static bool oskWanted = true;
-static unsigned firstPort = 1;  // where controller 1 is, from 0
+static int firstPort = -1;  // where controller 1 is, from 0; -1 for where the game looks
 
 // The keyboard on the screen, laid out as the C64's own, with the function keys along the top
 #define K(label, row, x, width, key) { label, row, x, width, 0, C64_KEY_##key }
@@ -217,7 +217,7 @@ static void readOptions(void) {
 		c64.m.sid.muted |= (uint8_t) (optionIs(environ_cb, voices[i], "disabled") ? 1 << i : 0);
 	}
 	fastTape = !optionIs(environ_cb, "arq_cmdr_tape_loading", "real");
-	firstPort = optionIs(environ_cb, "arq_cmdr_port", "1") ? 0 : 1;
+	firstPort = optionIs(environ_cb, "arq_cmdr_port", "1") ? 0 : optionIs(environ_cb, "arq_cmdr_port", "2") ? 1 : -1;
 	oskWanted = !optionIs(environ_cb, "arq_cmdr_osk", "disabled");
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
@@ -378,7 +378,8 @@ static void readInput(void) {
 	for (int key = 0; key < C64_KEYS_ALL; key++) {
 		c64Key(&c64, (enum C64Key) key, keysDown[key]);
 	}
-	c64Pads(&c64, lines[firstPort ? 1 : 0], lines[firstPort ? 0 : 1]);
+	unsigned const at = firstPort < 0 ? c64StickPort(&c64) : (unsigned) firstPort;
+	c64Pads(&c64, lines[at], lines[!at]);
 }
 
 // Frames run for each one shown while a tape plays, with Tape Loading on Fast

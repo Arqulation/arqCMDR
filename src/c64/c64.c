@@ -282,12 +282,24 @@ static void noteLook(struct C64* o, unsigned reg) {
 	}
 	uint8_t const with = (uint8_t) (m->cia[0].pra | ~m->cia[0].ddra);
 	if (reg == CIA_PRA) {
-		m->looks[0]++;
+		m->looked |= 2;
 	} else {
-		m->looks[with == 0xFF ? 1 : with == 0x7F ? 2 : with == 0 ? 3 : 4] += with == 0xFF || with == m->lookedWith;
+		m->looked |= with == 0xFF || with == m->lookedWith;
 		m->lookedWith = with;
 	}
 }
+
+// Once a frame. A few reads as a program starts don't count, and the answer stays until there's a good reason for the other
+static void judgeLooks(struct C64Machine* m) {
+	for (unsigned n = 0; n < 2; n++) {
+		uint8_t* const l = &m->looks[n];
+		*l = (uint8_t) (m->looked >> n & 1 ? (*l < 118 ? *l + 2 : 120) : *l ? *l - 1 : 0);
+	}
+	m->looked = 0;
+	m->firstStick = m->looks[1] >= 20 ? 0 : !m->looks[1] && m->looks[0] >= 60 ? 1 : m->firstStick;
+}
+
+unsigned c64StickPort(const struct C64* o) { return o->m.firstStick ? 0 : 1; }
 
 // --- The CPU's accesses
 
@@ -590,6 +602,7 @@ void c64Frame(struct C64* o) {
 	}
 	m->vic.frame = 0;
 	m->frame++;
+	judgeLooks(m);
 	sidSync(o);
 	if (o->autostart) {
 		autostart(o);
@@ -672,7 +685,7 @@ void c64Loaded(struct C64* o) {
 		m->todDue = m->clock;
 	}
 	m->todPart %= videos[o->video].mains;
-	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0;
+	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0, m->firstStick = m->firstStick != 0;
 	m->tapeOver = m->tapeOver != 0, m->tapeLevel = m->tapeLevel != 0;
 	if (o->tape) {
 		arqTapeLoaded(o->tape, &m->tape);

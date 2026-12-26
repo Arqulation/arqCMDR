@@ -72,7 +72,9 @@ struct C64Machine {
 	uint8_t keys[8];           // a byte for each of port A's lines
 	uint8_t pads[2];           // the joysticks in ports 1 and 2
 	uint8_t lookedWith;        // port A's lines as the program last read port B
-	uint32_t looks[5];         // how often the program itself has read the joysticks' lines, by how
+	uint8_t looked;            // the ports the program itself has read this frame, a bit each
+	uint8_t looks[2];          // how steadily it has of late
+	uint8_t firstStick;        // it uses the joystick in port 1, by that
 	// The cassette: PLAY is down, its level, and what's left of the pulse when the motor is off
 	uint8_t play, tapeLevel, tapeMoves, tapeOver;
 	uint32_t tapeLeft;
@@ -128,6 +130,9 @@ void c64Step(struct C64* o);
 
 void c64Key(struct C64* o, enum C64Key key, bool held);
 void c64Pads(struct C64* o, uint8_t first, uint8_t second);
+// The port of the joystick the program uses, from 0. Most use port 2's (1), which is what this says until one is seen to read port 1
+// all the time and never port 2.
+unsigned c64StickPort(const struct C64* o);
 void c64Paddles(struct C64* o, uint8_t x, uint8_t y);
 // Puts a tape in from its start, or takes it out (NULL); it stays the caller's
 void c64Tape(struct C64* o, const struct ArqTape* tape);

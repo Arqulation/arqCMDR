@@ -257,7 +257,7 @@ int main(int argc, char** argv) {
 		}
 	}
 	if (bench && hashes) {
-		printf("looks %u %u %u %u %u ", o->m.looks[0], o->m.looks[1], o->m.looks[2], o->m.looks[3], o->m.looks[4]);
+		printf("looks %u %u port %u ", o->m.looks[0], o->m.looks[1], c64StickPort(o) + 1);
 	}
 	if (ends) {
 		printf("NONE, pc %04X%s\n", o->m.cpu.pc, o->m.cpu.jammed ? " (stopped)" : "");
