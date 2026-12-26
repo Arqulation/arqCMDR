@@ -2,7 +2,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "c64.h"
+#include "cbm.h"
 #include "crc32.h"
+#include "disks.h"
 #include "files.h"
 #include "keys.h"
 #include "libretro.h"
@@ -33,7 +35,8 @@ static bool loaded;
 static char gamePath[4096];
 static uint8_t* program;
 static size_t programSize;
-static uint8_t* roms[4];  // BASIC, the KERNAL, the characters and the C64GS's KERNAL
+static uint8_t* roms[5];  // BASIC, the KERNAL, the characters, the C64GS's KERNAL and the 1541's DOS
+static bool onDisk;
 static uint16_t colors[16];
 static uint16_t video[VIC2_DOTS * VIC2_ROWS_MOST];
 static bool fastTape;
@@ -97,8 +100,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	KEY_OPTION("r2", "R2", "Run/Stop"),
 	KEY_OPTION("l3", "L3", "Y"),
 	KEY_OPTION("r3", "R3", "N"),
-	{ "arq_cmdr_autostart", "Start Tapes and Programs", NULL,
-		"Types the commands that load and run a tape once BASIC is ready. Off: type them yourself. Applies on Restart.",
+	{ "arq_cmdr_autostart", "Start Tapes, Disks and Programs", NULL,
+		"Types the commands that load and run a tape or a disk once BASIC is ready. Off: type them yourself. Applies on Restart.",
 		NULL, "media", SWITCH_VALUES, "enabled" },
 	{ "arq_cmdr_tape_loading", "Tape Loading", NULL,
 		"Fast: the computer runs many times faster while the tape plays. Real Time: as long as the tape took.",
@@ -115,7 +118,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "audio", "Audio", "The sound chip." },
 	{ "input", "Input", "The joysticks and the on-screen keyboard." },
 	{ "input_keys", "Input: Keys", "The keys controller 1's other buttons press." },
-	{ "media", "Media and Saves", "Tapes and programs." },
+	{ "media", "Media and Saves", "Tapes, disks and programs." },
 	{ "advanced", "Advanced", "Switches to mute the sound chip's voices, for ripping music." },
 	{ NULL, NULL, NULL },
 };
@@ -248,7 +251,8 @@ static void readOptions(void) {
 #define CARTRIDGES "crt|bin"
 #define PROGRAMS "prg|t64"
 #define TAPES "tap"
-#define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|m3u"
+#define DISKS "d64|g64|nib"
+#define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|" DISKS "|m3u"
 
 void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
@@ -527,6 +531,12 @@ void retro_run(void) {
 		sound[2 * i] = sound[2 * i + 1] = c64.sound[i];
 	}
 	audio_batch_cb(sound, c64.samples);
+	if (onDisk) {
+		if (!c64.drive.s.motor) {
+			driveFlush(&c64.drive);
+		}
+		disksFrame(c64.drive.s.motor);
+	}
 	if (hidden) {
 		video_cb(NULL, showWidth, showHeight, showWidth * sizeof(uint16_t));
 		return;
@@ -554,8 +564,8 @@ static const struct {
 		const char* name;
 		uint32_t crc;
 	} files[5];
-} romFiles[4] = {
-	{ "BASIC (basic-901226-01.bin)", C64_BASIC_SIZE,
+} romFiles[5] = {
+	{ "the C64's BASIC (basic-901226-01.bin)", C64_BASIC_SIZE,
 		{ { "basic-901226-01.bin", 0xF833D117 }, { "basic.901226-01.bin", 0xF833D117 }, { "901226-01.u3", 0xF833D117 }, { "basic", 0xF833D117 }, { NULL, 0 } } },
 	{ "the KERNAL (kernal-901227-03.bin)", C64_KERNAL_SIZE,
 		{ { "kernal-901227-03.bin", 0xDBE3E7C7 }, { "kernal.901227-03.bin", 0xDBE3E7C7 }, { "901227-03.u4", 0xDBE3E7C7 }, { "kernal", 0xDBE3E7C7 }, { NULL, 0 } } },
@@ -564,6 +574,8 @@ static const struct {
 	// (its cartridges run on it where it's there: one won't start on a C64)
 	{ "the C64GS's KERNAL (kernal-390852-01.bin)", C64_KERNAL_SIZE,
 		{ { "kernal-390852-01.bin", 0x505365D4 }, { "kernal.390852-01.bin", 0x505365D4 }, { "390852-01.u4", 0x505365D4 }, { NULL, 0 } } },
+	{ "the 1541's DOS (dos1541-325302-01+901229-05.bin)", DRIVE_ROM_SIZE,
+		{ { "dos1541-325302-01+901229-05.bin", 0x57224CDE }, { "dos1541", 0x57224CDE }, { "1541", 0x57224CDE }, { NULL, 0 } } },
 };
 
 static uint8_t* loadRom(int which) {
@@ -584,7 +596,7 @@ static uint8_t* loadRom(int which) {
 }
 
 static void loadRoms(void) {
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		free(roms[i]);
 		roms[i] = loadRom(i);
 	}
@@ -646,14 +658,74 @@ static void insertTape(struct ArqTape* tape) {
 	c64Tape(&c64, tape);
 }
 
+// A disk goes in, or comes out (NULL)
+static void insertDisk(struct ArqDisk* disk, unsigned side) {
+	(void) side;
+	if (loaded) {
+		c64Disk(&c64, disk);
+	} else {
+		c64.drive.disk = disk;
+	}
+}
+
+static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* name) {
+	(void) name;
+	return arqDiskOpenCommodore(data, size);
+}
+
+// A disk as the 1541's DOS formats it, for a game to save on: every sector is free but the map's and the first of the directory's
+static uint8_t* blankDisk(size_t* size) {
+	enum { TRACKS = 35, DIRECTORY = 18 };
+	size_t sectors = 0, map = 0;
+	for (unsigned t = 1; t <= TRACKS; t++) {
+		map = t == DIRECTORY ? sectors * 256 : map;
+		sectors += cbmSectors(t);
+	}
+	*size = sectors * 256;
+	uint8_t* const disk = calloc(1, *size);
+	if (!disk) {
+		return NULL;
+	}
+	uint8_t* const m = disk + map;
+	m[0] = DIRECTORY, m[1] = 1, m[2] = 'A';
+	for (unsigned t = 1; t <= TRACKS; t++) {
+		uint32_t const free = ((1u << cbmSectors(t)) - 1) & ~(t == DIRECTORY ? 3u : 0u);
+		m[4 * t] = (uint8_t) (cbmSectors(t) - (t == DIRECTORY ? 2 : 0));
+		m[4 * t + 1] = (uint8_t) free, m[4 * t + 2] = (uint8_t) (free >> 8), m[4 * t + 3] = (uint8_t) (free >> 16);
+	}
+	memset(m + 0x90, 0xA0, 27);
+	memcpy(m + 0x90, "SAVES", 5);
+	memcpy(m + 0xA2, "AQ\xA0" "2A", 5);
+	m[256 + 1] = 0xFF;
+	return disk;
+}
+
+// The game's disks: a file, an archive's or a playlist's
+static bool openDisks(const struct retro_game_info* game) {
+	static struct DisksKind const commodore = { .open = openDisk, .close = arqDiskClose, .changed = arqDiskChanged, .changesSize = arqDiskChangesSize,
+		.changesMost = arqDiskChangesMost, .changesSave = arqDiskChangesSave, .changesLoad = arqDiskChangesLoad };
+	size_t size = 0;
+	uint8_t* const blank = blankDisk(&size);
+	struct DisksGame const how = { .extensions = DISKS, .cylinders = 84, .heads = 1, .insert = insertDisk, .blank = blank, .blankSize = size, .kind = &commodore };
+	bool const good = blank && disksOpen(environ_cb, logger, game, &how);
+	free(blank);
+	return good;
+}
+
 static void unload(void) {
 	c64.tape = NULL;
 	tapesClose();
+	if (onDisk) {
+		driveFlush(&c64.drive);
+	}
+	disksClose();
+	onDisk = false;
+	c64.drive.disk = NULL, c64.drive.rom = NULL;
 	cartClose(&c64.cart);
 	free(program);
 	program = NULL;
 	c64.program = NULL;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		free(roms[i]);
 		roms[i] = NULL;
 	}
@@ -678,9 +750,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 	c64Init(&c64);
 	snprintf(gamePath, sizeof(gamePath), "%s", game->path ? game->path : "");
 	loadRoms();
-	static struct TapesGame const tapes = { .extensions = TAPES, .others = CARTRIDGES "|" PROGRAMS, .insert = insertTape };
+	static struct TapesGame const tapes = { .extensions = TAPES, .others = CARTRIDGES "|" PROGRAMS "|" DISKS, .insert = insertTape };
 	bool const onTape = tapesOpen(environ_cb, game, &tapes);
-	if (!onTape) {
+	bool const alone = arqHasExtension(gamePath, "m3u") ? false : disksIs(gamePath, CARTRIDGES "|" PROGRAMS);
+	onDisk = !onTape && !alone && openDisks(game);
+	if (onDisk) {
+		c64.drive.rom = roms[4];
+	} else if (!onTape) {
 		size_t size = 0;
 		uint8_t* const data = readGame(game, &size);
 		const char* const dot = strrchr(gamePath, '.');
@@ -707,13 +783,18 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (c64.cart.type == CART_GAME_SYSTEM && roms[3]) {
 		c64.roms.kernal = roms[3];
 	}
+	if (onDisk && !roms[4]) {
+		unload();
+		arqLoadError(environ_cb, logger, "arqCMDR", "%s isn't in the system folder, and a game on disk needs it", romFiles[4].what);
+		return false;
+	}
 	if (!c64Runs(&c64)) {
 		int missing = 0;
 		while (missing < 2 && roms[missing]) {
 			missing++;
 		}
 		unload();
-		arqLoadError(environ_cb, logger, "arqCMDR", "the system folder has no %s, which this game needs", romFiles[missing].what);
+		arqLoadError(environ_cb, logger, "arqCMDR", "%s isn't in the system folder, and this game needs it", romFiles[missing].what);
 		return false;
 	}
 	setVideo();
@@ -723,7 +804,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	setShown();
 	giveDescriptors();
 	if (logger) {
-		logger(RETRO_LOG_INFO, "arqCMDR: C64, %s, %s\n", onTape ? "tape" : program ? "program" : "cartridge", retro_get_region() == RETRO_REGION_PAL ? "50 Hz" : "60 Hz");
+		logger(RETRO_LOG_INFO, "arqCMDR: C64, %s, %s\n", onTape ? "tape" : onDisk ? "disk" : program ? "program" : "cartridge", retro_get_region() == RETRO_REGION_PAL ? "50 Hz" : "60 Hz");
 	}
 	return true;
 }
@@ -750,12 +831,12 @@ void retro_reset(void) {
 	}
 }
 
-// --- Save states: the machine's own, the keyboard's on the screen and which tape is in
+// --- Save states: the machine's own, the keyboard's on the screen, which tape is in, and with a disk the drive's and what's written
 
-enum { STATE_VERSION = 1, STATE_HEAD = 8 };
+enum { STATE_VERSION = 1, STATE_HEAD = 8, STATE_DRIVE = STATE_HEAD + sizeof(struct C64Machine) + OSK_STATE_SIZE + 1 };
 
 size_t retro_serialize_size(void) {
-	return loaded ? STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE + 1 : 0;
+	return loaded ? STATE_DRIVE + (onDisk ? sizeof(c64.drive.s) + disksStateSize() : 0) : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -764,24 +845,38 @@ bool retro_serialize(void* data, size_t size) {
 	}
 	uint8_t* const out = data;
 	uint32_t const machine = sizeof(c64.m);
+	if (onDisk) {
+		driveFlush(&c64.drive);
+	}
 	memcpy(out, "CMDR", 4);
 	out[4] = STATE_VERSION, out[5] = (uint8_t) machine, out[6] = (uint8_t) (machine >> 8), out[7] = (uint8_t) (machine >> 16);
 	memcpy(out + STATE_HEAD, &c64.m, sizeof(c64.m));
 	oskSave(out + STATE_HEAD + sizeof(c64.m));
 	out[STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE] = tapesSave();
+	if (onDisk) {
+		memcpy(out + STATE_DRIVE, &c64.drive.s, sizeof(c64.drive.s));
+		return disksSave(out + STATE_DRIVE + sizeof(c64.drive.s));
+	}
 	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
 	const uint8_t* const in = data;
 	uint32_t const machine = sizeof(c64.m);
+	if (onDisk) {
+		driveFlush(&c64.drive);  // (what's half written goes to the disk as it was, not to the state's)
+	}
 	if (!loaded || size < retro_serialize_size() || memcmp(in, "CMDR", 4) || in[4] != STATE_VERSION ||
-		(in[5] | (uint32_t) in[6] << 8 | (uint32_t) in[7] << 16) != machine || !tapesLoad(in[STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE])) {
+		(in[5] | (uint32_t) in[6] << 8 | (uint32_t) in[7] << 16) != machine || !tapesLoad(in[STATE_HEAD + sizeof(c64.m) + OSK_STATE_SIZE]) ||
+		(onDisk && !disksLoad(in + STATE_DRIVE + sizeof(c64.drive.s), disksStateSize()))) {
 		return false;
 	}
 	uint8_t const model = c64.m.sid.model, muted = c64.m.sid.muted;
 	memcpy(&c64.m, in + STATE_HEAD, sizeof(c64.m));
 	c64.m.sid.model = model, c64.m.sid.muted = muted;  // (the options' own)
+	if (onDisk) {
+		memcpy(&c64.drive.s, in + STATE_DRIVE, sizeof(c64.drive.s));
+	}
 	c64Loaded(&c64);
 	oskLoad(in + STATE_HEAD + sizeof(c64.m), OSK_STATE_SIZE);
 	return true;

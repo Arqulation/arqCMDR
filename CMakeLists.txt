@@ -49,7 +49,7 @@ add_library(arq_cmdr_libretro SHARED libretro/libretro.c)
 if(ANDROID)
 	set_target_properties(arq_cmdr_libretro PROPERTIES OUTPUT_NAME arq_cmdr_libretro_android)
 endif()
-target_link_libraries(arq_cmdr_libretro arq_cmdr arqulators-tapes arqulators-libretro arqulators-archive ZLIB::ZLIB m)
+target_link_libraries(arq_cmdr_libretro arq_cmdr arqulators-tapes arqulators-disks arqulators-libretro arqulators-archive ZLIB::ZLIB m)
 set_target_properties(arq_cmdr_libretro PROPERTIES PREFIX "")
 target_link_options(arq_cmdr_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 
@@ -58,7 +58,7 @@ option(ARQ_CMDR_APP "Build arq_cmdr, the standalone SDL2 app" OFF)
 if(ARQ_CMDR_APP)
 	arqulators_app(arq_cmdr-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
 		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
-		LIBS arq_cmdr arqulators-tapes arqulators-libretro)
+		LIBS arq_cmdr arqulators-tapes arqulators-disks arqulators-libretro)
 endif()
 
 # Drives the libretro core like a frontend and checks save states replay exactly
