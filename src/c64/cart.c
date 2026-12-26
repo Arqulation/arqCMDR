@@ -180,6 +180,9 @@ void cartReset(const struct Cart* c, struct CartState* s) {
 	s->charged = 512;
 	s->ramLow = c->type == CART_SNAPSHOT_5;  // (its register is 0 at reset, which is its RAM's to be seen)
 	s->atKernal = c->type == CART_MAGIC_FORMEL;
+	if (c->type == CART_EXPERT && c->rom) {
+		memcpy(s->ram, cartLow(c, s), CART_RAM);  // (the program its owner has loaded into its RAM)
+	}
 	if (c->type == CART_RGCD && c->subtype == 1) {
 		s->low = (uint8_t) (c->banks - 1);
 	}
@@ -448,6 +451,7 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 			return bus;
 		}
 		return cartLow(c, s)[0x1F00 | (address & 0xFF)];
+	case CART_EXPERT: s->atKernal = s->ramHigh = second && s->atKernal; return bus;
 	case CART_WESTERMANN: s->lines = second ? CART_8K : s->lines; return bus;
 	case CART_REX: s->lines = !second ? s->lines : (address & 0xFF) < 0xC0 ? CART_OFF : CART_8K; return bus;
 	case CART_GAME_SYSTEM: s->lines = second ? s->lines : CART_OFF; return bus;
@@ -483,7 +487,7 @@ bool cartPress(const struct Cart* c, struct CartState* s) {
 			return false;
 		}
 		break;
-	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_FINAL_3: case CART_SNAPSHOT_5: case CART_MAGIC_FORMEL: break;
+	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_FINAL_3: case CART_SNAPSHOT_5: case CART_MAGIC_FORMEL: case CART_EXPERT: break;
 	default: return false;
 	}
 	s->freezing = s->nmi = 1;
@@ -491,7 +495,7 @@ bool cartPress(const struct Cart* c, struct CartState* s) {
 }
 
 void cartFreeze(const struct Cart* c, struct CartState* s) {
-	s->freezing = 0;
+	s->freezing = c->type == CART_EXPERT;  // (once that's on, every NMI brings its RAM back: its own program makes some for that)
 	s->off = 0;
 	switch (c->type) {
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_RETRO_REPLAY:
@@ -508,6 +512,7 @@ void cartFreeze(const struct Cart* c, struct CartState* s) {
 		s->ramLow = 1;
 		s->lines = CART_ULTIMAX;
 		break;
+	case CART_EXPERT: s->nmi = 0, s->atKernal = s->ramHigh = 1; break;  // (until its program reads DE00)
 	case CART_MAGIC_FORMEL: s->atKernal = 1; break;  // (in the bank it was in: each has a program for this)
 	default: break;
 	}

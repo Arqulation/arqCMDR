@@ -92,6 +92,12 @@ static void map(struct C64* o) {
 		}
 		if (m->cart.atKernal && high) {
 			o->reads[14] = high, o->reads[15] = high + 0x1000;
+			if (m->cart.ramHigh) {
+				// (the Expert's, which is at 8000 too)
+				uint8_t* const ram = cartRam(&m->cart);
+				o->reads[8] = ram, o->reads[9] = ram + 0x1000;
+				o->writes[8] = o->writes[14] = ram, o->writes[9] = o->writes[15] = ram + 0x1000;
+			}
 		}
 	}
 	// (While the CPU is on its way to a freezer's NMI, its reads of the last 4 KB are watched)
@@ -267,6 +273,22 @@ static void serialLines(struct C64Machine* m) {
 	m->cia[1].inA = (uint8_t) (0x3F | (out & 0x10 ? 0 : 0x40) | (out & 0x20 ? 0 : 0x80));
 }
 
+// Which joystick a program reads: port A's lines are the one in port 2, and port B's the one in port 1, but for a read
+// that's after the keyboard, which picks a column with port A first
+static void noteLook(struct C64* o, unsigned reg) {
+	struct C64Machine* const m = &o->m;
+	if (m->cpu.pc >= 0xE000 && o->roms.kernal && o->reads[14] == o->roms.kernal) {
+		return;
+	}
+	uint8_t const with = (uint8_t) (m->cia[0].pra | ~m->cia[0].ddra);
+	if (reg == CIA_PRA) {
+		m->looks[0]++;
+	} else {
+		m->looks[with == 0xFF ? 1 : with == 0x7F ? 2 : with == 0 ? 3 : 4] += with == 0xFF || with == m->lookedWith;
+		m->lookedWith = with;
+	}
+}
+
 // --- The CPU's accesses
 
 static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
@@ -282,6 +304,7 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 		ciaSync(m, n);
 		if (!n && reg <= CIA_PRB) {
 			keysChanged(o);
+			noteLook(o, reg);
 		}
 		uint8_t v = ciaRead(&m->cia[n], reg);
 		if (!n && reg <= CIA_PRB) {
@@ -297,9 +320,9 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 		return v;
 	}
 	default: {
-		uint8_t const lines = m->cart.lines, low = m->cart.low, high = m->cart.high;
+		uint8_t const shown = m->cart.atKernal, lines = m->cart.lines, low = m->cart.low, high = m->cart.high;
 		uint8_t const v = cartReadIo(&o->cart, &m->cart, a & 0x1FF, m->vic.bus, m->clock);
-		if (lines != m->cart.lines || low != m->cart.low || high != m->cart.high) {
+		if (lines != m->cart.lines || shown != m->cart.atKernal || low != m->cart.low || high != m->cart.high) {
 			map(o);
 		}
 		return v;
@@ -380,6 +403,7 @@ static inline void c6510Sample(struct M6502* c);
 static __attribute__((noinline)) uint8_t readLast(struct C64* o, unsigned a) {
 	if (o->m.cart.freezing && a == 0xFFFA) {
 		cartFreeze(&o->cart, &o->m.cart);
+		setNmi(&o->m, NMI_CART, o->m.cart.nmi);
 		map(o);
 	}
 	return o->last ? o->last[a & 0xFFF] : o->m.vic.bus;

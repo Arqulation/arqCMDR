@@ -71,6 +71,8 @@ struct C64Machine {
 	uint8_t cpuBus;
 	uint8_t keys[8];           // a byte for each of port A's lines
 	uint8_t pads[2];           // the joysticks in ports 1 and 2
+	uint8_t lookedWith;        // port A's lines as the program last read port B
+	uint32_t looks[5];         // how often the program itself has read the joysticks' lines, by how
 	// The cassette: PLAY is down, its level, and what's left of the pulse when the motor is off
 	uint8_t play, tapeLevel, tapeMoves, tapeOver;
 	uint32_t tapeLeft;

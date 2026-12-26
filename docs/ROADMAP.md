@@ -16,8 +16,8 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [ ] The CPU, CIA, VIC-II and SID test programs
 - [ ] Every cartridge in the set starts and answers input: those that use joystick port 1 known by themselves
 - [ ] Every tape in the set loads
-- [x] The freezers' buttons, Magic Formel, the Retro Replay and Nordic Replay
-- [ ] The boards left out for now: Expert, Pagefox, EasyFlash's and GMod2's saving
+- [x] The freezers' buttons, Magic Formel, the Expert, the Retro Replay and Nordic Replay
+- [ ] The boards left out for now: Pagefox, EasyFlash's and GMod2's saving
 - [ ] The Max Machine and the C64GS by themselves; paddles, the mouse and the light guns
 - [ ] Speed on the slowest handheld; other modes only if it needs them
 - [ ] Cheats, and .t64 archives
