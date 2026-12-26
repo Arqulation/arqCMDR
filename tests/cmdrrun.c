@@ -10,6 +10,7 @@
 //   -i FILE     a disk in the drive (or as FILE itself), with dos1541-325302-01+901229-05.bin among the ROMs
 //   -k N:KEY    hold a key (its number in c64.h) for 10 frames from frame N
 //   -z N        press a freezer cartridge's button at frame N
+//   -q          the disk has no notch: it can't be written to
 //   -t TEXT     type it once BASIC is ready (/ is Return)  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
 //   -h          a hash of every picture and all the sound, for comparing builds
 //   -e          stop when the program writes to D7FF, as test programs do: 0 is a pass
@@ -199,7 +200,7 @@ int main(int argc, char** argv) {
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
 	int watch = -1;
-	bool ends = false, stops = false, folds = false;
+	bool ends = false, stops = false, folds = false, notched = true;
 	int video = C64_PAL, sidModel = SID_6581;
 	bool ntsc = false, hashes = false, replay = false, bench = false;
 	struct { unsigned frame, bits; } pads[64];
@@ -213,8 +214,8 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		char const c = argv[i][1];
-		if (strchr("nhrbejl", c)) {
-			stops |= c == 'j', folds |= c == 'l';
+		if (strchr("nhrbejlq", c)) {
+			stops |= c == 'j', notched &= c != 'q', folds |= c == 'l';
 			ends |= c == 'e', ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
 			continue;
 		}
@@ -287,6 +288,7 @@ int main(int argc, char** argv) {
 	if (disk) {
 		size_t length = 0;
 		uint8_t* const image = load(disk, &length);
+		o->drive.locked = !notched;
 		o->drive.disk = image ? arqDiskOpenCommodore(image, length) : NULL;
 		o->drive.rom = rom(argv[1], "dos1541-325302-01+901229-05.bin", DRIVE_ROM_SIZE);
 		free(image);
