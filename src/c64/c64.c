@@ -598,6 +598,17 @@ static bool program(struct C64* o) {
 	return true;
 }
 
+// PLAY goes down a second after LOAD, once the computer has asked for it. With it down before, the KERNAL prints two lines less, and some
+// programs that load over the screen are placed so that its READY. comes where it does after those.
+static void pressPlay(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	if (c64Ready(o)) {
+		m->asks = 1;
+	} else if (m->asks && ++m->asks == 50) {
+		c64Play(o, true);
+	}
+}
+
 static void autostart(struct C64* o) {
 	if (o->m.started || !(o->tape || o->program) || !c64Ready(o)) {
 		return;
@@ -608,7 +619,6 @@ static void autostart(struct C64* o) {
 			c64Type(o, "RUN\r");
 		}
 	} else {
-		c64Play(o, true);
 		c64Type(o, "LOAD\rRUN\r");  // (what Shift and RUN/STOP type)
 	}
 }
@@ -627,6 +637,9 @@ void c64Frame(struct C64* o) {
 	m->frame++;
 	judgeLooks(m);
 	sidSync(o);
+	if (o->tape && !m->play) {
+		pressPlay(o);
+	}
 	if (o->autostart) {
 		autostart(o);
 	}

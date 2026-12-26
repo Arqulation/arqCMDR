@@ -81,6 +81,7 @@ struct C64Machine {
 	uint8_t looks[2];          // how steadily it has of late
 	uint8_t firstStick;        // it uses the joystick in port 1, by that
 	// The cassette: PLAY is down, its level, and what's left of the pulse when the motor is off
+	uint8_t asks;              // how many frames BASIC has been busy since it last waited for a line, from 1; 0 before it has
 	uint8_t play, tapeLevel, tapeMoves, tapeOver;
 	uint32_t tapeLeft;
 	struct ArqTapeAt tape;

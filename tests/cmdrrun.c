@@ -102,6 +102,55 @@ static void screen(const struct C64* o, const char* name) {
 	fclose(f);
 }
 
+// The instruction that's next; false for one of the system's own ROMs', which aren't looked into (docs/ROMS.md)
+static bool traceLine(const struct C64* o, char* line, size_t size) {
+	const struct M6502* const c = &o->m.cpu;
+	unsigned const part = c->pc >> 13;
+	const uint8_t* const page = o->reads[c->pc >> 12];
+	if (page && (part == 7 ? page == o->roms.kernal + (c->pc & 0x1000) : part == 5 && page == o->roms.basic + (c->pc & 0x1000))) {
+		return false;
+	}
+	uint8_t code[3];
+	for (unsigned i = 0; i < 3; i++) {
+		unsigned const a = (c->pc + i) & 0xFFFF;
+		code[i] = o->reads[a >> 12] ? o->reads[a >> 12][a & 0xFFF] : 0;
+	}
+	snprintf(line, size, "%04X %02X %02X %02X a=%02X x=%02X y=%02X s=%02X p=%02X port=%02X lines=%d line=%u.%u irq=%X cia=%02X/%02X vic=%02X", c->pc, code[0], code[1], code[2],
+		c->a, c->x, c->y, c->s, c->p, o->m.portOut, o->m.cart.lines, o->m.vic.raster, o->m.vic.cycle, c->irq, o->m.cia[0].flags, o->m.cia[0].mask, o->m.vic.flags);
+	return true;
+}
+
+// It does nothing but interrupts: the same instruction is next again after an RTI or a BRK
+static bool circles(struct C64* o) {
+	const struct M6502* const c = &o->m.cpu;
+	const uint8_t* const page = o->reads[c->pc >> 12];
+	uint8_t const code = page ? page[c->pc & 0xFFF] : 0xEA;
+	static unsigned last[2], times;
+	unsigned const now = c->pc | (unsigned) c->y << 16 | (unsigned) c->x << 24;
+	static bool returned;
+	times = now == last[1] && (returned || code == 0x40 || code == 0) ? times + 1 : 0;
+	returned = code == 0x40 || code == 0;
+	last[1] = last[0], last[0] = now;
+	return times > 50;
+}
+
+// The CPU has stopped: goes back to the frame's start (was) and shows what it ran up to there
+static void showStop(struct C64* o, const struct C64Machine* was, unsigned frame) {
+	enum { LINES = 20000 };
+	static char lines[LINES][200];
+	unsigned count = 0;
+	o->m = *was;
+	c64Loaded(o);
+	while (!o->m.cpu.jammed && !circles(o)) {
+		count += traceLine(o, lines[count % LINES], sizeof(lines[0]));
+		c64Step(o);
+	}
+	printf("stopped in frame %u\n", frame);
+	for (unsigned i = count > LINES ? count - LINES : 0; i < count; i++) {
+		puts(lines[i % LINES]);
+	}
+}
+
 int main(int argc, char** argv) {
 	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
@@ -109,7 +158,7 @@ int main(int argc, char** argv) {
 	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
-	bool ends = false;
+	bool ends = false, stops = false;
 	int video = C64_PAL, sidModel = SID_6581;
 	bool ntsc = false, hashes = false, replay = false, bench = false;
 	struct { unsigned frame, bits; } pads[64];
@@ -123,7 +172,8 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		char const c = argv[i][1];
-		if (strchr("nhrbe", c)) {
+		if (strchr("nhrbej", c)) {
+			stops |= c == 'j';
 			ends |= c == 'e', ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
 			continue;
 		}
@@ -221,21 +271,10 @@ int main(int argc, char** argv) {
 		}
 		c64Key(o, C64_KEY_FREEZE, freezeAt && n >= freezeAt && n < freezeAt + 5);
 		for (; n >= traceAt && traceCount; traceCount--) {
-			const struct M6502* const c = &o->m.cpu;
-			// (The system's own ROMs aren't looked into: docs/ROMS.md)
-			unsigned const part = c->pc >> 13;
-			const uint8_t* const page = o->reads[c->pc >> 12];
-			if (page && (part == 7 ? page == o->roms.kernal + (c->pc & 0x1000) : part == 5 && page == o->roms.basic + (c->pc & 0x1000))) {
-				c64Step(o);
-				continue;
+			char line[200];
+			if (traceLine(o, line, sizeof(line))) {
+				puts(line);
 			}
-			uint8_t code[3];
-			for (unsigned i = 0; i < 3; i++) {
-				unsigned const a = (c->pc + i) & 0xFFFF;
-				code[i] = o->reads[a >> 12] ? o->reads[a >> 12][a & 0xFFF] : 0;
-			}
-			printf("%04X %02X %02X %02X a=%02X x=%02X y=%02X s=%02X p=%02X port=%02X lines=%d line=%u.%u\n", c->pc, code[0], code[1], code[2],
-				c->a, c->x, c->y, c->s, c->p, o->m.portOut, o->m.cart.lines, o->m.vic.raster, o->m.vic.cycle);
 			c64Step(o);
 		}
 		if (replay) {
@@ -246,7 +285,27 @@ int main(int argc, char** argv) {
 			o->m = *kept;
 			c64Loaded(o);
 		}
+		if (stops) {
+			*kept = o->m;
+		}
 		c64Frame(o);
+		bool round = false;
+		if (stops) {
+			static struct C64Machine now;
+			now = o->m;
+			size_t const samples = o->samples;
+			for (int i = 0; i < 120 && !round; i++) {
+				round = circles(o);
+				c64Step(o);
+			}
+			o->m = now;
+			c64Loaded(o);
+			o->samples = samples;
+		}
+		if (stops && (round || o->m.cpu.jammed)) {
+			showStop(o, kept, n);
+			return 1;
+		}
 		samples += o->samples;
 		if (ends && o->told >= 0) {
 			if (o->told) {
