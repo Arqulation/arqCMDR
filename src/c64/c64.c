@@ -40,7 +40,8 @@ static uint8_t portPins(const struct C64* o) {
 	return (uint8_t) ((m->portOut & m->portWays) | (outside & ~m->portWays));
 }
 
-static bool motorRuns(const struct C64Machine* m) { return (m->portWays & MOTOR) && !(m->portOut & MOTOR); }
+// (The motor runs while its line is low, which it is too as an input)
+static bool motorRuns(const struct C64Machine* m) { return !(m->portOut & m->portWays & MOTOR); }
 
 bool c64TapeRuns(const struct C64* o) { return o->tape && o->m.play && !o->m.tapeOver && motorRuns(&o->m); }
 
@@ -536,9 +537,10 @@ void c64Power(struct C64* o) {
 	enum SidModel const sid = m->sid.model == SID_8580 ? SID_8580 : SID_6581;
 	uint8_t const muted = m->sid.muted;
 	memset(m, 0, sizeof(*m));
-	// The RAM comes up with 64 bytes of 0 and 64 of FF in turn
+	// The RAM comes up with 64 bytes of 0 and 64 of FF in turn, the other way round in every other 16 KB: a loader that looks for
+	// cartridges by what's left of it wants FF first at D000
 	for (unsigned a = 0; a < sizeof(m->ram); a++) {
-		m->ram[a] = a & 0x40 ? 0xFF : 0;
+		m->ram[a] = ((a >> 6 ^ a >> 14) & 1) ? 0xFF : 0;
 	}
 	vicPower(&m->vic, videos[o->video].vic);
 	ciaPower(&m->cia[0], CIA_6526);
