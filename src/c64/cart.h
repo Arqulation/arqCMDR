@@ -31,6 +31,8 @@ struct CartState {
 	uint8_t control;        // the board's register, as last written
 	uint8_t off;            // it takes no more notice until a reset
 	uint8_t ramLow;         // its RAM is at ROML
+	uint8_t atKernal;       // ROMH is at E000 for the CPU, with the rest of the memory as if no cartridge was there
+	uint8_t portControl[2]; // Magic Formel's
 	uint8_t nmi;
 	uint64_t charged;       // when Fastload's capacitor turns its ROM off
 	uint8_t ram[CART_RAM];

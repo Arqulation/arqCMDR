@@ -87,6 +87,9 @@ static void map(struct C64* o) {
 		} else if (hiram || (loram && game)) {
 			o->reads[13] = o->roms.chars;
 		}
+		if (m->cart.atKernal && high) {
+			o->reads[14] = high, o->reads[15] = high + 0x1000;
+		}
 	}
 	// The VIC-II's 16 KB, with the characters in two of the four
 	unsigned const bank = ~ciaPortA(&m->cia[1]) & 3;

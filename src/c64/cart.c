@@ -27,8 +27,8 @@ static unsigned startLines(enum CartType type, unsigned said) {
 	case CART_ZAXXON: case CART_COMAL_80: case CART_KINGSOFT: return CART_16K;
 	case CART_ACTION_REPLAY: case CART_ATOMIC_POWER: case CART_SIMONS_BASIC: case CART_FUN_PLAY: case CART_FASTLOAD: case CART_REX:
 	case CART_GAME_SYSTEM: case CART_DINAMIC: case CART_MAGIC_DESK: case CART_STRUCTURED_BASIC: case CART_RGCD: case CART_GMOD2: return CART_8K;
-	case CART_SNAPSHOT_5: case CART_EASYFLASH: case CART_MAGIC_FORMEL: case CART_MAX_BASIC: return CART_ULTIMAX;
-	case CART_EXPERT: return CART_OFF;
+	case CART_SNAPSHOT_5: case CART_EASYFLASH: case CART_MAX_BASIC: return CART_ULTIMAX;
+	case CART_EXPERT: case CART_MAGIC_FORMEL: return CART_OFF;
 	default: return CART_NONE;
 	}
 }
@@ -178,6 +178,7 @@ void cartReset(const struct Cart* c, struct CartState* s) {
 	s->lines = c->rom ? c->start : CART_OFF;
 	s->charged = 512;
 	s->ramLow = c->type == CART_SNAPSHOT_5;  // (its register is 0 at reset, which is its RAM's to be seen)
+	s->atKernal = c->type == CART_MAGIC_FORMEL;
 	if (c->type == CART_RGCD && c->subtype == 1) {
 		s->low = (uint8_t) (c->banks - 1);
 	}
@@ -189,6 +190,7 @@ void cartLoaded(const struct Cart* c, struct CartState* s) {
 	s->high = c->rom ? s->high & (c->banks - 1) : 0;
 	s->nmi = s->nmi != 0;
 	s->ramLow = s->ramLow != 0;
+	s->atKernal = c->type == CART_MAGIC_FORMEL && s->atKernal;
 }
 
 static void bank(const struct Cart* c, struct CartState* s, unsigned low, unsigned high) {
@@ -207,6 +209,23 @@ static void writeReplay(const struct Cart* c, struct CartState* s, uint8_t data)
 	bank(c, s, n, n);
 	s->ramLow = data >> 5 & 1;
 	s->lines = (uint8_t) ((data & 1 ? 0 : CART_GAME) | (data & 2 ? CART_EXROM : 0));
+}
+
+// Magic Formel's registers are a 6821's, two ports of 6 and 7 lines. Address lines 6 and 7 pick the register, and what's written
+// is the address's low 6 bits, with the data's bit 1 as port B's last line. Worked out from what the cartridge's own program does:
+// port A has the ROM's bank, port B the page of RAM at DE00, and that last line shows the ROM at E000 when it's 1.
+static void writeFormel(const struct Cart* c, struct CartState* s, unsigned address, uint8_t data) {
+	unsigned const port = address >> 7 & 1, value = address & 0x3F;
+	if (address & 0x40) {
+		s->portControl[port] = (uint8_t) value;
+	} else if (!(s->portControl[port] & 4)) {
+		return;  // (which lines are outputs: all of them, once its program has started)
+	} else if (!port) {
+		bank(c, s, value & 7, value & 7);
+	} else {
+		s->control = value & 0x1F;
+		s->atKernal = data >> 1 & 1;
+	}
 }
 
 void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, uint8_t data, uint64_t clock) {
@@ -235,6 +254,13 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 	case CART_OCEAN:
 		if (!second) {
 			bank(c, s, data & 0x3F, data & 0x3F);
+		}
+		break;
+	case CART_MAGIC_FORMEL:
+		if (second) {
+			writeFormel(c, s, address, data);
+		} else {
+			s->ram[(s->control & 0x1F) << 8 | (address & 0xFF)] = data;
 		}
 		break;
 	case CART_FUN_PLAY:
@@ -330,6 +356,7 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 		}
 		return v;
 	}
+	case CART_MAGIC_FORMEL: return second ? bus : s->ram[(s->control & 0x1F) << 8 | (address & 0xFF)];
 	case CART_FASTLOAD:
 		if (!second) {
 			s->charged = clock + 512;
