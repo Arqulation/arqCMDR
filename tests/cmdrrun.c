@@ -105,6 +105,7 @@ int main(int argc, char** argv) {
 	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
 	unsigned potAt = 0, pot = 0xFFFF;  // both ports' paddle lines from a frame on
+	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
 	bool ends = false;
@@ -134,6 +135,7 @@ int main(int argc, char** argv) {
 		case 'k': sscanf(v, "%u:%u", &keyAt, &key); break;
 		case 'z': freezeAt = (unsigned) atoi(v); break;
 		case 'g': with = v; break;
+		case 'q': quiet = (unsigned) atoi(v); break;
 		case 'a': sscanf(v, "%u:%x", &potAt, &pot); break;
 		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
 		case 'v': video = atoi(v) & 3; break;
@@ -253,6 +255,13 @@ int main(int argc, char** argv) {
 		if (sound) {
 			fwrite(o->sound, 2, o->samples, sound);
 		}
+		if (quiet) {
+			still = c64TapeRuns(o) && !o->m.tapeOver ? 0 : still + 1;
+			if (still >= quiet && n > 600) {
+				frames = n;
+			}
+			o->draw = still + 60 > quiet;
+		}
 		if (hashes) {
 			h = hash(h, o->picture, sizeof(o->picture));
 			h = hash(h, o->sound, o->samples * 2);
@@ -290,6 +299,7 @@ int main(int argc, char** argv) {
 	printf("%u frames, %llu samples, pc %04X%s, %.1f times full speed", frames, (unsigned long long) samples, o->m.cpu.pc,
 		o->m.cpu.jammed ? " (stopped)" : "", frames / c64FrameHz(o) / (took > 0 ? took : 1e-6));
 	if (tape) {
+		printf("%s", c64Ready(o) ? ", BASIC waits" : "");
 		printf(", tape block %u of %u, byte %u%s", o->m.tape.block, tape->count, o->m.tape.byte, o->m.tapeOver ? " (over)" : "");
 	}
 	if (hashes) {

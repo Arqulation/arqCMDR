@@ -18,7 +18,9 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [ ] Every tape in the set loads
 - [x] The freezers' buttons, Magic Formel, the Expert, the Retro Replay and Nordic Replay
 - [ ] The boards left out for now: Pagefox, EasyFlash's and GMod2's saving
-- [ ] The Max Machine and the C64GS by themselves; paddles, the mouse and the light guns
+- [x] The C64GS by itself, and the Max Machine's cartridges at 60 Hz (they use nothing else a C64 doesn't have)
+- [x] Paddles, the 1351 mouse and a joystick's second button
+- [ ] The light guns and pens
 - [ ] Speed on the slowest handheld; other modes only if it needs them
 - [ ] Cheats, and .t64 archives
 
