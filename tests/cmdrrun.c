@@ -19,6 +19,7 @@
 //   -u HEX      what's in memory here in place of the screen's text
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
+#include "t64.h"
 #include "palette.h"
 
 #include <ctype.h>
@@ -170,6 +171,8 @@ int main(int argc, char** argv) {
 		}
 		if (dot && !strcasecmp(dot, ".prg")) {
 			o->program = data, o->programSize = size;
+		} else if (dot && !strcasecmp(dot, ".t64")) {
+			o->program = t64Program(data, size, &o->programSize);
 		} else if (dot && !strcasecmp(dot, ".tap")) {
 			tape = arqTapeOpen(data, size);
 			if (!tape) {

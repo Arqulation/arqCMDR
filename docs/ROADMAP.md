@@ -22,7 +22,7 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] Paddles, the 1351 mouse and a joystick's second button
 - [ ] The light guns and pens
 - [ ] Speed on the slowest handheld; other modes only if it needs them
-- [ ] Cheats, and .t64 archives
+- [x] Cheats, and .t64 archives
 
 ## 2. The 1541 and disks
 

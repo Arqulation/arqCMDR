@@ -29,7 +29,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(arq_cmdr STATIC src/c64/c64.c src/c64/cart.c src/palette.c)
+add_library(arq_cmdr STATIC src/c64/c64.c src/c64/cart.c src/c64/t64.c src/palette.c)
 target_include_directories(arq_cmdr PUBLIC src src/c64)
 target_link_libraries(arq_cmdr PUBLIC arqulators-m6502 arqulators-cia arqulators-vic2 arqulators-sid arqulators-tape arqulators-common m)
 target_compile_options(arq_cmdr PRIVATE -O3 -falign-functions=64)

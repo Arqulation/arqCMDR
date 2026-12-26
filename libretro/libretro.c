@@ -9,6 +9,7 @@
 #include "options.h"
 #include "osk.h"
 #include "palette.h"
+#include "t64.h"
 #include "tapes.h"
 
 #include <file/archive_file.h>
@@ -245,7 +246,7 @@ static void readOptions(void) {
 // --- The frontend
 
 #define CARTRIDGES "crt|bin"
-#define PROGRAMS "prg"
+#define PROGRAMS "prg|t64"
 #define TAPES "tap"
 #define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|m3u"
 
@@ -447,6 +448,60 @@ static void readInput(void) {
 // Frames run for each one shown while a tape plays, with Tape Loading on Fast
 enum { FAST_FRAMES = 12 };
 
+// --- Cheats: AAAA:VV in hex, as the other cores have them, or the POKE A,V that magazines printed, in decimal; several are joined
+// by + or on lines of their own. Each is written to the RAM before every frame.
+
+enum { CHEATS_MOST = 64 };
+static struct {
+	uint16_t address;
+	uint8_t value;
+} cheats[CHEATS_MOST];
+static unsigned cheatCount;
+
+void retro_cheat_reset(void) { cheatCount = 0; }
+
+static bool cheatAdd(const char* code) {
+	bool any = false;
+	while (*code) {
+		code += strspn(code, " \t\r\n+:");
+		if (!*code) {
+			break;
+		}
+		bool const poke = !strncasecmp(code, "POKE", 4);
+		code += poke ? 4 : 0;
+		char* end;
+		unsigned long const address = strtoul(code, &end, poke ? 10 : 16);
+		end += strspn(end, " ");
+		if (end == code || *end != (poke ? ',' : ':')) {
+			return false;
+		}
+		code = end + 1;
+		unsigned long const value = strtoul(code, &end, poke ? 10 : 16);
+		if (end == code || address > 0xFFFF || value > 0xFF || cheatCount == CHEATS_MOST) {
+			return false;
+		}
+		code = end;
+		cheats[cheatCount].address = (uint16_t) address;
+		cheats[cheatCount++].value = (uint8_t) value;
+		any = true;
+	}
+	return any;
+}
+
+void retro_cheat_set(unsigned index, bool enabled, const char* code) {
+	(void) index;
+	if (enabled && code && !cheatAdd(code)) {
+		struct retro_message message = { "arqCMDR: a cheat code wasn't understood (AAAA:VV in hex, or POKE A,V)", 240 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
+}
+
+static void cheatsApply(void) {
+	for (unsigned i = 0; i < cheatCount; i++) {
+		c64.m.ram[cheats[i].address] = cheats[i].value;
+	}
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
@@ -461,6 +516,9 @@ void retro_run(void) {
 	for (int i = 1; i < FAST_FRAMES && fastTape && c64TapeRuns(&c64); i++) {
 		c64.draw = false;
 		c64Frame(&c64);
+	}
+	if (!c64TapeRuns(&c64)) {
+		cheatsApply();  // (not while a tape loads, which may be using the memory for something else)
 	}
 	c64.draw = !hidden;
 	c64Frame(&c64);
@@ -484,8 +542,6 @@ void retro_run(void) {
 	video_cb(video, showWidth, showHeight, showWidth * sizeof(uint16_t));
 }
 
-void retro_cheat_reset(void) {}
-void retro_cheat_set(unsigned index, bool enabled, const char* code) { (void) index, (void) enabled, (void) code; }
 
 // --- Loading
 
@@ -630,9 +686,14 @@ bool retro_load_game(const struct retro_game_info* game) {
 		const char* const dot = strrchr(gamePath, '.');
 		const char* wrong = "the game couldn't be read";
 		bool const isProgram = dot && !strcasecmp(dot, ".prg") && size > 2;
+		uint8_t* const first = data && dot && !strcasecmp(dot, ".t64") ? t64Program(data, size, &programSize) : NULL;
 		if (data && isProgram) {
 			program = data;
 			programSize = size;
+			c64.program = program, c64.programSize = programSize;
+		} else if (first) {
+			free(data);
+			program = first;
 			c64.program = program, c64.programSize = programSize;
 		} else if (!data || !cartOpen(&c64.cart, data, size, &wrong)) {
 			free(data);
