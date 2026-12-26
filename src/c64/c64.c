@@ -455,6 +455,26 @@ static __attribute__((noinline)) uint8_t readLast(struct C64* o, unsigned a) {
 	return o->last ? o->last[a & 0xFFF] : o->m.vic.bus;
 }
 
+// Some games on disk came with a dongle for the cassette port, which holds the line that says a button is down. They look at that line
+// alone, over and over, and with no tape there's no other use in it. So the dongle goes in when a program does that: it isn't
+// there before, as the KERNAL runs the motor with that line low, and the port reads differently.
+static bool wantsDongle(const struct C64* o) {
+	if (!o->drive.rom || !o->drive.disk || o->tape) {
+		return false;
+	}
+	const struct M6502* const c = &o->m.cpu;
+	uint8_t op[4];
+	for (unsigned n = 0; n < 4; n++) {
+		uint16_t const at = (uint16_t) (c->pc - 2 + n);
+		if (at < 0x200 || o->reads[at >> 12] != o->m.ram + (at & 0xF000)) {
+			return false;
+		}
+		op[n] = o->m.ram[at];
+	}
+	enum { LDA_ZERO = 0xA5, BIT_ZERO = 0x24, AND_NEXT = 0x29 };
+	return op[1] == 1 && ((op[0] == LDA_ZERO && op[2] == AND_NEXT && op[3] == SENSE) || (op[0] == BIT_ZERO && c->a == SENSE));
+}
+
 static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	struct C64Machine* const m = &o->m;
 	o->at = a;
@@ -467,6 +487,9 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	uint8_t v;
 	const uint8_t* const page = o->reads[a >> 12];
 	if (__builtin_expect(a < 2, 0)) {
+		if (a == 1 && !o->m.play && wantsDongle(o)) {
+			o->m.play = true;
+		}
 		v = readPort(o, a);
 	} else if (__builtin_expect(page != NULL, 1)) {
 		v = page[a & 0xFFF];

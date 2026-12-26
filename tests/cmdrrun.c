@@ -10,7 +10,7 @@
 //   -i FILE     a disk in the drive (or as FILE itself), with dos1541-325302-01+901229-05.bin among the ROMs
 //   -k N:KEY    hold a key (its number in c64.h) for 10 frames from frame N
 //   -z N        press a freezer cartridge's button at frame N
-//   -t TEXT     type it once BASIC is ready  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
+//   -t TEXT     type it once BASIC is ready (/ is Return)  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
 //   -h          a hash of every picture and all the sound, for comparing builds
 //   -e          stop when the program writes to D7FF, as test programs do: 0 is a pass
 //   -c FILE     compare the last picture with one from a file (384 x 272 or 247, a color a byte)
@@ -305,6 +305,7 @@ int main(int argc, char** argv) {
 	o->tape = tape;
 	sidSetModel(&o->m.sid, (enum SidModel) sidModel);
 	c64Power(o);
+	o->m.started = type && disk ? 2 : 0;  // (what's typed is what starts, then)
 	FILE* const sound = wave ? fopen(wave, "wb") : NULL;
 	uint64_t h = UINT64_C(0xCBF29CE484222325), samples = 0;
 	clock_t const start = clock();
