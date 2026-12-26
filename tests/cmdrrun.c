@@ -18,6 +18,7 @@
 //   -r          save and load the state before every frame
 //   -b          only time it
 //   -u HEX      what's in memory here in place of the screen's text
+//   -y FILE     all its memory at the end, as it is
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
 #include "t64.h"
@@ -163,7 +164,7 @@ static void showStop(struct C64* o, const struct C64Machine* was, unsigned frame
 }
 
 int main(int argc, char** argv) {
-	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL, *disk = NULL;
+	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *memory = NULL, *with = NULL, *disk = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
 	unsigned potAt = 0, pot = 0xFFFF;  // both ports' paddle lines from a frame on
 	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
@@ -204,6 +205,7 @@ int main(int argc, char** argv) {
 		case 'v': video = atoi(v) & 3; break;
 		case 'm': sidModel = atoi(v) == 8580 ? SID_8580 : SID_6581; break;
 		case 'w': wave = v; break;
+		case 'y': memory = v; break;
 		case 'd': sscanf(v, "%u:%u", &traceAt, &traceCount); break;
 		case 't': type = v; break;
 		case 'p':
@@ -382,6 +384,11 @@ int main(int argc, char** argv) {
 			picture(o, name, frames);
 		}
 		return wrong != 0;
+	}
+	FILE* const all = memory ? fopen(memory, "wb") : NULL;
+	if (all) {
+		fwrite(o->m.ram, 1, sizeof(o->m.ram), all);
+		fclose(all);
 	}
 	double const took = (double) (clock() - start) / CLOCKS_PER_SEC;
 	printf("%u frames, %llu samples, pc %04X%s, %.1f times full speed", frames, (unsigned long long) samples, o->m.cpu.pc,
