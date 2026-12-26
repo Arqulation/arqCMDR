@@ -80,6 +80,7 @@ void driveLines(struct Drive* d, uint8_t low) {
 	struct DriveState* const s = &d->s;
 	if (s->lines != low) {
 		viaSync(d);
+		d->idle.moved = true;
 		s->lines = low;
 		viaSerialInCa1(d, &s->via[0], low & SERIAL_ATN);
 		viaPlan(d);
@@ -265,6 +266,9 @@ static void writeLine(struct Drive* d, unsigned level) {
 
 // --- The CPU's bus
 
+// Each byte of the RAM's part in a sum that tells whether it's all as it was
+static inline uint64_t mixed(unsigned a) { return (a * 2 + 1) * UINT64_C(0x9E3779B97F4A7C15) ^ UINT64_C(0xC2B2AE3D27D4EB4F) << (a & 7); }
+
 static inline void cycle(struct Drive* d) {
 	struct DriveState* const s = &d->s;
 	s->clock++;
@@ -287,6 +291,8 @@ static uint8_t driveRead(struct Drive* d, unsigned a) {
 		return s->bus = s->ram[a & 0x7FF];
 	}
 	if ((a & 0x1800) == 0x1800) {
+		// (A port with nothing to tell of the time reads the same again; anything else may not)
+		d->idle.moved |= (a & 15) != 0 || (a & 0x400 && (s->motor || s->clock < s->swapEnds));
 		viaSync(d);
 		s->bus = a & 0x400 ? viaDiskRead(d, &s->via[1], a & 15) : viaSerialRead(d, &s->via[0], a & 15);
 		viaPlan(d);
@@ -302,15 +308,20 @@ static void driveWrite(struct Drive* d, unsigned a, uint8_t v) {
 		return;
 	}
 	if (!(a & 0x1800)) {
-		s->ram[a & 0x7FF] = v;
+		uint8_t* const at = &s->ram[a & 0x7FF];
+		d->idle.ram += (uint64_t) (v - *at) * mixed(a & 0x7FF);
+		*at = v;
 	} else if ((a & 0x1800) == 0x1800) {
 		viaSync(d);
+		struct M6522 const was = s->via[a >> 10 & 1];
 		if (a & 0x400) {
 			diskRun(d, s->clock << 4);
 			viaDiskWrite(d, &s->via[1], a & 15, v);
 		} else {
 			viaSerialWrite(d, &s->via[0], a & 15, v);
 		}
+		// (DOS puts its light's port as it is time and again)
+		d->idle.moved |= (a & 15) != 0 || memcmp(&was, &s->via[a >> 10 & 1], sizeof(was)) != 0;
 		viaPlan(d);
 	}
 }
@@ -339,6 +350,7 @@ void driveReset(struct Drive* d) {
 void drivePower(struct Drive* d, double computerHz) {
 	struct DriveState* const s = &d->s;
 	memset(s, 0, sizeof(*s));
+	d->idle = (struct DriveIdle) { .moved = true };
 	d->ratio = (uint64_t) (1000000 / computerHz * 4294967296.0);
 	s->at.random = 0x1541;
 	s->half = 34;
@@ -379,6 +391,37 @@ static enum BusPart busPart(const struct Drive* d) {
 // says 2.94 microseconds where real drives gave its author 2.72 to 3.01.)
 enum { DRIVE_LOOKS = 7, DRIVE_MOVES = 8, COMPUTER_LOOKED = 1 };
 
+// The drive spends most of its time waiting. Where its program comes back to an instruction with the registers and the RAM as they were the
+// last time, and in between has only looked at what stays the same, it goes round like that until a 6522 or the computer does something:
+// all the whole rounds before that are taken at once. The cycles are the same ones, so nothing can tell.
+#ifndef DRIVE_WHOLE  // (defined to check that they are the same)
+static void skipRounds(struct Drive* d, int64_t* ahead) {
+	enum { LONGEST = 4000, SHORTEST = 64 };
+	struct DriveState* const s = &d->s;
+	struct DriveIdle* const i = &d->idle;
+	const struct M6502* const c = &s->cpu;
+	uint64_t const now = (uint64_t) c->pc << 40 | (uint64_t) c->a << 32 | (uint32_t) c->x << 24 | (uint32_t) c->y << 16 | (uint32_t) c->s << 8 | c->p;
+	uint64_t const round = s->clock - i->clock;
+	if (!i->moved && now == i->cpu && i->ram == i->ramWas && round && !s->motor) {
+		// (Not up to the end: what happens there is for the CPU to come to in its own time)
+		uint64_t const due = s->viaDue > s->clock ? s->viaDue - s->clock : 0, mine = *ahead > 0 ? (uint64_t) *ahead >> 32 : 0;
+		uint64_t const room = due < mine ? due : mine;
+		if (room > round + SHORTEST) {
+			uint64_t const by = (room - SHORTEST) / round * round;
+			s->clock += by;
+			i->clock = s->clock;
+			*ahead -= (int64_t) (by << 32);
+		}
+	}
+	// (The place to come back to is where it was when something last changed, or a later one when nothing has come of that)
+	if (i->moved || s->clock - i->clock > LONGEST) {
+		i->cpu = now, i->ramWas = i->ram, i->clock = s->clock, i->moved = false;
+	}
+}
+#else
+static void skipRounds(struct Drive* d, int64_t* ahead) { (void) d, (void) ahead; }
+#endif
+
 // The drive is run up to each time the computer looks at the bus or changes it. An instruction that would do its own part after that waits.
 void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
 	struct DriveState* const s = &d->s;
@@ -400,6 +443,9 @@ void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
 #endif
 		dosStep(d, &s->cpu);
 		ahead -= (int64_t) ((s->clock - before) << 32);
+		if (!s->motor && ahead > (int64_t) 256 << 32) {
+			skipRounds(d, &ahead);
+		}
 	}
 	s->part = (uint64_t) ahead;
 }
@@ -409,6 +455,7 @@ bool driveLight(const struct Drive* d) { return d->rom && viaDiskOutB(&d->s.via[
 void driveLoaded(struct Drive* d) {
 	struct DriveState* const s = &d->s;
 	dosLoaded(&s->cpu);
+	d->idle.moved = true;
 	viaSerialLoaded(&s->via[0]);
 	viaDiskLoaded(&s->via[1]);
 	s->half = s->half < ARQ_DISK_CYLINDERS ? s->half : ARQ_DISK_CYLINDERS - 1;

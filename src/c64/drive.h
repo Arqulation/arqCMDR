@@ -48,8 +48,15 @@ struct DriveState {
 	uint8_t ram[0x800];
 };
 
+// Where the drive's program was, to see it come round (drive.c, skipRounds). A save state needs none of it.
+struct DriveIdle {
+	uint64_t cpu, clock, ram, ramWas;
+	bool moved;
+};
+
 struct Drive {
 	struct DriveState s;
+	struct DriveIdle idle;
 	const uint8_t* rom;        // DRIVE_ROM_SIZE bytes; NULL when there's no drive
 	struct ArqDisk* disk;      // the caller's, NULL for none
 	bool locked;               // the disk's notch is covered
