@@ -7,6 +7,7 @@
 //   -s N        save a picture every N frames, or only at the end
 //   -o NAME     where: NAME-000600.ppm       -w FILE     the sound, as 16-bit samples
 //   -g FILE     a program to load and run with the cartridge there
+//   -i FILE     a disk in the drive (or as FILE itself), with dos1541-325302-01+901229-05.bin among the ROMs
 //   -k N:KEY    hold a key (its number in c64.h) for 10 frames from frame N
 //   -z N        press a freezer cartridge's button at frame N
 //   -t TEXT     type it once BASIC is ready  -p N:BITS   joystick 1 and 2 from frame N on (bits 0-4; 8-12)
@@ -162,7 +163,7 @@ static void showStop(struct C64* o, const struct C64Machine* was, unsigned frame
 }
 
 int main(int argc, char** argv) {
-	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL;
+	const char *compare = NULL, *file = NULL, *name = "shot", *type = NULL, *wave = NULL, *with = NULL, *disk = NULL;
 	unsigned frames = 600, every = 0, padCount = 0;
 	unsigned potAt = 0, pot = 0xFFFF;  // both ports' paddle lines from a frame on
 	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
@@ -196,6 +197,7 @@ int main(int argc, char** argv) {
 		case 'k': sscanf(v, "%u:%u", &keyAt, &key); break;
 		case 'z': freezeAt = (unsigned) atoi(v); break;
 		case 'g': with = v; break;
+		case 'i': disk = v; break;
 		case 'q': quiet = (unsigned) atoi(v); break;
 		case 'a': sscanf(v, "%u:%x", &potAt, &pot); break;
 		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
@@ -214,6 +216,7 @@ int main(int argc, char** argv) {
 	}
 	struct C64* const o = malloc(sizeof(*o));
 	struct C64Machine* const kept = malloc(sizeof(*kept));
+	static struct DriveState keptDrive;
 	c64Init(o);
 	o->roms.basic = rom(argv[1], "basic-901226-01.bin", C64_BASIC_SIZE);
 	o->roms.kernal = rom(argv[1], "kernal-901227-03.bin", C64_KERNAL_SIZE);
@@ -233,6 +236,8 @@ int main(int argc, char** argv) {
 			o->program = data, o->programSize = size;
 		} else if (dot && !strcasecmp(dot, ".t64")) {
 			o->program = t64Program(data, size, &o->programSize);
+		} else if (dot && (!strcasecmp(dot, ".d64") || !strcasecmp(dot, ".g64") || !strcasecmp(dot, ".nib"))) {
+			disk = file;
 		} else if (dot && !strcasecmp(dot, ".tap")) {
 			tape = arqTapeOpen(data, size);
 			if (!tape) {
@@ -246,6 +251,17 @@ int main(int argc, char** argv) {
 	}
 	if (with) {
 		o->program = load(with, &o->programSize);
+	}
+	if (disk) {
+		size_t length = 0;
+		uint8_t* const image = load(disk, &length);
+		o->drive.disk = image ? arqDiskOpenCommodore(image, length) : NULL;
+		o->drive.rom = rom(argv[1], "dos1541-325302-01+901229-05.bin", DRIVE_ROM_SIZE);
+		free(image);
+		if (!o->drive.disk || !o->drive.rom) {
+			fprintf(stderr, "no disk\n");
+			return 1;
+		}
 	}
 	if (o->cart.type == CART_GAME_SYSTEM) {
 		uint8_t* const own = rom(argv[1], "kernal-390852-01.bin", C64_KERNAL_SIZE);
@@ -289,10 +305,10 @@ int main(int argc, char** argv) {
 		}
 		if (replay) {
 			// Every frame is run twice from the same state, the first time for nothing
-			*kept = o->m;
+			*kept = o->m, keptDrive = o->drive.s;
 			c64Frame(o);
 			memset(&o->m, 0xA5, sizeof(o->m));
-			o->m = *kept;
+			o->m = *kept, o->drive.s = keptDrive;
 			c64Loaded(o);
 		}
 		if (stops && n % 25 == 1) {

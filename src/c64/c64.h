@@ -4,6 +4,7 @@
 #ifndef ARQCMDR_C64_H
 #define ARQCMDR_C64_H
 
+#include "drive.h"
 #include "cart.h"
 #include "cia.h"
 #include "m6502.h"
@@ -85,6 +86,7 @@ struct C64Machine {
 	uint8_t play, tapeLevel, tapeMoves, tapeOver;
 	uint32_t tapeLeft;
 	struct ArqTapeAt tape;
+	uint64_t driveAt;          // how far the disk drive has been run
 	uint32_t frame;
 	uint8_t started;           // what was to be typed for the player has been
 	uint8_t color[0x400];
@@ -97,10 +99,11 @@ struct C64 {
 	struct C64Roms roms;
 	struct Cart cart;
 	const struct ArqTape* tape;
+	struct Drive drive;        // device 8 on the serial bus, there once it has a ROM
 	// The picture, a color of 0 to 15 a byte, and whether this frame's is wanted
 	uint8_t picture[VIC2_ROWS_MOST][VIC2_DOTS];
 	bool draw;
-	// Once BASIC is ready it's given what loads the tape, or this program (a .prg's bytes; the caller's), and runs it
+	// Once BASIC is ready it's given what loads the tape, the disk's first program, or this program (a .prg's bytes; the caller's), and runs it
 	bool autostart;
 	const uint8_t* program;
 	size_t programSize;
@@ -143,6 +146,9 @@ unsigned c64StickPort(const struct C64* o);
 void c64Pots(struct C64* o, unsigned port, uint8_t x, uint8_t y);
 // Puts a tape in from its start, or takes it out (NULL); it stays the caller's
 void c64Tape(struct C64* o, const struct ArqTape* tape);
+// Changes the disk in the drive, which is there from the next power on if it has a ROM (o->drive.rom, set before c64Power, with the
+// first disk in o->drive.disk); it stays the caller's
+void c64Disk(struct C64* o, struct ArqDisk* disk);
 void c64Play(struct C64* o, bool down);
 bool c64TapeRuns(const struct C64* o);     // the motor is on and PLAY is down
 // Whether BASIC is waiting for a line to be typed, and typing up to 10 characters (in PETSCII) into its buffer

@@ -268,10 +268,19 @@ static void keysChanged(struct C64* o) {
 	m->penLine = pen;
 }
 
-// The serial bus with nothing on it but the computer: its inputs are its own outputs, turned over
-static void serialLines(struct C64Machine* m) {
+// The serial bus: anyone can pull its lines low. The drive is run only as far as the computer has come each time that one looks at
+// them or changes them.
+static void serialLines(struct C64* o) {
+	struct C64Machine* const m = &o->m;
 	uint8_t const out = (uint8_t) (m->cia[1].pra & m->cia[1].ddra);
-	m->cia[1].inA = (uint8_t) (0x3F | (out & 0x10 ? 0 : 0x40) | (out & 0x20 ? 0 : 0x80));
+	uint8_t low = (uint8_t) ((out & 8 ? SERIAL_ATN : 0) | (out & 0x10 ? SERIAL_CLOCK : 0) | (out & 0x20 ? SERIAL_DATA : 0));
+	if (o->drive.rom) {
+		driveRun(&o->drive, m->clock - m->driveAt);
+		m->driveAt = m->clock;
+		driveLines(&o->drive, low);
+		low |= drivePulls(&o->drive);
+	}
+	m->cia[1].inA = (uint8_t) (0x3F | (low & SERIAL_CLOCK ? 0 : 0x40) | (low & SERIAL_DATA ? 0 : 0x80));
 }
 
 // Which joystick a program reads: port A's lines are the one in port 2, and port B's the one in port 1, but for a read
@@ -337,6 +346,8 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 		if (!n && reg <= CIA_PRB) {
 			keysChanged(o);
 			noteLook(o, reg);
+		} else if (n && reg == CIA_PRA && o->drive.rom) {
+			serialLines(o);
 		}
 		uint8_t v = ciaRead(&m->cia[n], reg);
 		if (!n && reg <= CIA_PRB) {
@@ -383,7 +394,7 @@ static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t
 			if (!n) {
 				keysChanged(o);
 			} else {
-				serialLines(m);
+				serialLines(o);
 				map(o);
 			}
 		}
@@ -520,7 +531,9 @@ static void restart(struct C64* o) {
 	m->portOut = 0x3F, m->portWays = 0;  // (a cartridge that makes them outputs before it writes them still sees itself)
 	m->nmiLine = 0;
 	m->cpu.irq = 0;
-	serialLines(m);
+	m->driveAt = m->clock;
+	driveReset(&o->drive);
+	serialLines(o);
 	keysChanged(o);
 	for (unsigned n = 0; n < 2; n++) {
 		m->ciaAt[n] = m->clock;
@@ -553,6 +566,7 @@ void c64Power(struct C64* o) {
 	m->tapeDue = UINT64_MAX;
 	m->todDue = videos[o->video].hz / videos[o->video].mains;
 	o->samples = 0;
+	drivePower(&o->drive, c64Hz(o));
 	restart(o);
 }
 
@@ -612,11 +626,15 @@ static void pressPlay(struct C64* o) {
 }
 
 static void autostart(struct C64* o) {
-	if (o->m.started || !(o->tape || o->program) || !c64Ready(o)) {
+	bool const disk = o->drive.rom && o->drive.disk && !o->program && !o->tape;
+	if (o->m.started > disk || !(o->tape || o->program || disk) || !c64Ready(o)) {
 		return;
 	}
-	o->m.started = 1;
-	if (o->program) {
+	o->m.started++;
+	if (disk) {
+		// (Ten characters are all that wait: LOAD is short for itself, as it can be typed)
+		c64Type(o, o->m.started == 1 ? "L\xCF\"*\",8,1\r" : "RUN\r");
+	} else if (o->program) {
 		if (program(o)) {
 			c64Type(o, "RUN\r");
 		}
@@ -639,6 +657,9 @@ void c64Frame(struct C64* o) {
 	m->frame++;
 	judgeLooks(m);
 	sidSync(o);
+	if (o->drive.rom) {
+		serialLines(o);
+	}
 	if (o->tape && !m->play) {
 		pressPlay(o);
 	}
@@ -689,6 +710,10 @@ void c64Tape(struct C64* o, const struct ArqTape* tape) {
 	findDue(o);
 }
 
+void c64Disk(struct C64* o, struct ArqDisk* disk) {
+	driveDisk(&o->drive, disk);
+}
+
 void c64Play(struct C64* o, bool down) {
 	o->m.play = down;
 	tapePlan(o);
@@ -705,6 +730,12 @@ void c64Loaded(struct C64* o) {
 	// Times a crafted state has wrong: no chip is ever behind by more than a frame or two
 	if (m->clock > UINT64_MAX / 2) {
 		m->clock = 0;
+	}
+	if (m->driveAt > m->clock || m->clock - m->driveAt > 0x10000) {
+		m->driveAt = m->clock;
+	}
+	if (o->drive.rom) {
+		driveLoaded(&o->drive);
 	}
 	uint64_t* const past[] = { &m->ciaAt[0], &m->ciaAt[1], &m->sidAt };
 	for (unsigned n = 0; n < 3; n++) {
