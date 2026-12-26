@@ -17,6 +17,14 @@ cartridges made for the Max Machine run without them.
 | `kernal-390852-01.bin` | The C64 Games System's KERNAL, 8 KB: its cartridges use it, and one won't start without it |
 | `dos1541-325302-01+901229-05.bin` | The 1541 disk drive's DOS, for games on disk |
 
+## Controls
+
+Each controller is a joystick: the D-pad or the left stick, with A to fire. The left stick is a paddle instead in a game
+that reads one all the time, and the mouse with Controller 1 on Mouse. If the stick does nothing in a game for joysticks,
+set Controller 1 to Joystick. "Left Stick as D-Pad" (Core Options > Input) turns the stick off for joysticks.
+
+Select opens the on-screen keyboard, and the other buttons press keys that the options choose.
+
 ## Building
 
 ```sh

@@ -75,6 +75,9 @@ struct C64Machine {
 	uint8_t pots[2][2];        // each port's two paddle lines
 	uint64_t potAt;            // when the SID's look at them was last thought of
 	uint8_t potPorts;          // the ports the program last read those of, a bit each
+	uint8_t potLooked;         // for how many frames more it counts as reading some
+	uint8_t potLooks;          // how steadily it has of late
+	uint8_t paddles;           // steadily enough to be a game for paddles
 	uint8_t turned;            // the player is using a paddle, where that's found out by itself
 	uint8_t mouse[2];          // how far a mouse has gone, for whoever keeps it
 	uint8_t lookedWith;        // port A's lines as the program last read port B
@@ -144,6 +147,8 @@ void c64Pads(struct C64* o, uint8_t first, uint8_t second);
 unsigned c64StickPort(const struct C64* o);
 // A port's paddle lines (from 0): FF with nothing there, less as a paddle turns right, 0 for a joystick's second button
 void c64Pots(struct C64* o, unsigned port, uint8_t x, uint8_t y);
+// Whether the program reads the paddle lines all the time. Many games for joysticks read them once or a few times as they start.
+bool c64UsesPaddles(const struct C64* o);
 // Puts a tape in from its start, or takes it out (NULL); it stays the caller's
 void c64Tape(struct C64* o, const struct ArqTape* tape);
 // Changes the disk in the drive, which is there from the next power on if it has a ROM (o->drive.rom, set before c64Power, with the

@@ -11,6 +11,7 @@
 #include "options.h"
 #include "osk.h"
 #include "palette.h"
+#include "stickdpad.h"
 #include "t64.h"
 #include "tapes.h"
 
@@ -80,9 +81,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"with a cleaner sound.",
 		NULL, "audio", { { "6581", "6581" }, { "8580", "8580" }, { NULL, NULL } }, "6581" },
 	{ "arq_cmdr_controller", "Controller 1", NULL,
-		"Auto: a joystick, whose left stick is a paddle in a game that reads one. Paddles: the left sticks of controllers 1 "
+		"Auto: a joystick, whose left stick is a paddle in a game that reads one all the time. Paddles: the left sticks of controllers 1 "
 		"and 2, and A. Mouse: a 1351, by a mouse or the left stick, with A and B.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "mouse", "Mouse" }, { NULL, NULL } }, "auto" },
+	{ "arq_cmdr_left_stick_dpad", "Left Stick as D-Pad", NULL,
+		"The left stick presses the D-pad too. Off: the game ignores the left stick. A paddle or a mouse has it whatever this says.",
+		NULL, "input", SWITCH_VALUES, "enabled" },
 	{ "arq_cmdr_port", "Joystick Port", NULL,
 		"The port controller 1 is in; controller 2 is in the other. Auto: the port the game is seen to read. If "
 		"a game doesn't answer, try the other.",
@@ -145,6 +149,8 @@ enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
 static bool oskWanted = true;
 static enum { PLUG_AUTO, PLUG_JOYSTICK, PLUG_PADDLES, PLUG_MOUSE } plugged;
+static bool stickWanted = true;
+static unsigned stickNamed;  // what the descriptors last called the sticks: stickJob of each port
 static int firstPort = -1;  // where controller 1 is, from 0; -1 for where the game looks
 
 // The keyboard on the screen, laid out as the C64's own, with the function keys along the top
@@ -169,10 +175,25 @@ static const struct OskKey keyboardKeys[] = {
 #undef K
 static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
 
+// What a controller's left stick is
+enum StickJob { STICK_NOTHING, STICK_DPAD, STICK_PADDLE, STICK_MOUSE };
+
+static enum StickJob stickJob(unsigned port) {
+	if (plugged == PLUG_MOUSE && port == 0) {
+		return STICK_MOUSE;
+	}
+	if (plugged == PLUG_PADDLES || (plugged == PLUG_AUTO && c64UsesPaddles(&c64))) {
+		return STICK_PADDLE;
+	}
+	return stickWanted ? STICK_DPAD : STICK_NOTHING;
+}
+
+static unsigned stickJobs(void) { return stickJob(0) | (unsigned) stickJob(1) << 4; }
+
 static void giveDescriptors(void) {
 	static const struct OskPage* const pages[] = { &keyboardPage };
 	oskUse(pages, loaded && oskWanted ? 1 : 0);
-	static struct retro_input_descriptor d[2 * 5 + 3 + BUTTONS + 2];
+	static struct retro_input_descriptor d[2 * (5 + 2) + BUTTONS + 2];
 	static char names[BUTTONS][24];
 	static const struct {
 		unsigned id;
@@ -187,13 +208,17 @@ static void giveDescriptors(void) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id, stick[i].name };
 		}
 	}
-	if (plugged != PLUG_JOYSTICK) {
-		const char* const x = plugged == PLUG_MOUSE ? "Mouse X" : "Paddle";
-		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, x };
-		d[n++] = plugged == PLUG_MOUSE ?
-			(struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" } :
-			(struct retro_input_descriptor) { 1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, x };
+	static const char* const sticks[4][2] = { { NULL, NULL }, { "Left / Right", "Up / Down" }, { "Paddle", NULL }, { "Mouse X", "Mouse Y" } };
+	for (unsigned port = 0; port < 2; port++) {
+		for (unsigned axis = 0; axis < 2; axis++) {
+			const char* const name = sticks[stickJob(port)][axis];
+			if (name) {
+				d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+					axis ? RETRO_DEVICE_ID_ANALOG_Y : RETRO_DEVICE_ID_ANALOG_X, name };
+			}
+		}
 	}
+	stickNamed = stickJobs();
 	for (int i = 0; i < BUTTONS; i++) {
 		for (const struct KeysName* k = keyNames; k->name; k++) {
 			if (k->key == buttonKeys[i]) {
@@ -238,6 +263,7 @@ static void readOptions(void) {
 	plugged = optionIs(environ_cb, "arq_cmdr_controller", "joystick") ? PLUG_JOYSTICK : optionIs(environ_cb, "arq_cmdr_controller", "paddles") ? PLUG_PADDLES :
 		optionIs(environ_cb, "arq_cmdr_controller", "mouse") ? PLUG_MOUSE : PLUG_AUTO;
 	oskWanted = !optionIs(environ_cb, "arq_cmdr_osk", "disabled");
+	stickWanted = !optionIs(environ_cb, "arq_cmdr_left_stick_dpad", "disabled");
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
 	}
@@ -381,10 +407,10 @@ static void readPots(bool pads[2][16], uint8_t lines[2], unsigned at) {
 		// Auto takes the stick for a paddle from when it's moved until the joystick is
 		if (lines[0] & ~C64_FIRE || plugged == PLUG_JOYSTICK) {
 			m->turned = 0;
-		} else if (m->potPorts && abs(leftStick(0, RETRO_DEVICE_ID_ANALOG_X)) > 0x1800) {
+		} else if (c64UsesPaddles(&c64) && abs(leftStick(0, RETRO_DEVICE_ID_ANALOG_X)) > 0x1800) {
 			m->turned = 1;
 		}
-		if (plugged == PLUG_PADDLES || m->turned) {
+		if (plugged == PLUG_PADDLES || (m->turned && c64UsesPaddles(&c64))) {
 			// (In the port the program looks at them in, unless the player has picked it)
 			unsigned const port = firstPort < 0 && m->potPorts ? !(m->potPorts & 1) : at;
 			pots[port][0] = paddle(0), pots[port][1] = paddle(1);
@@ -410,9 +436,13 @@ static void readInput(void) {
 	memset(keysDown, 0, sizeof(keysDown));
 	keysRead(input_state_cb, heldKeys, press);
 	bool pads[2][16];
+	if (stickNamed != stickJobs()) {
+		giveDescriptors();
+	}
 	for (unsigned port = 0; port < 2; port++) {
+		unsigned const pushed = stickJob(port) == STICK_DPAD ? stickDpadHeld(input_state_cb, port) : 0;
 		for (unsigned id = 0; id < 16; id++) {
-			pads[port][id] = input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id);
+			pads[port][id] = input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) || pushed >> id & 1;
 		}
 	}
 	if (oskHas()) {

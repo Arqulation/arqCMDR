@@ -307,6 +307,14 @@ static void judgeLooks(struct C64Machine* m) {
 	}
 	m->looked = 0;
 	m->firstStick = m->looks[1] >= 20 ? 0 : !m->looks[1] && m->looks[0] >= 60 ? 1 : m->firstStick;
+	// (Some look at them every few frames. A game for paddles leaves them alone for seconds at a time, between two balls: it's taken for one for some 20 seconds more)
+	if (m->potLooked) {
+		m->potLooks = (uint8_t) (m->potLooks < 120 ? m->potLooks + 1 : 120);
+	} else if (m->potLooks && (!m->paddles || !(m->frame & 7))) {
+		m->potLooks--;
+	}
+	m->potLooked -= m->potLooked > 0;
+	m->paddles = m->potLooks >= 100 || (m->potLooks && m->paddles);
 }
 
 unsigned c64StickPort(const struct C64* o) { return o->m.firstStick ? 0 : 1; }
@@ -337,6 +345,7 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 		if ((a & 0x1F) == SID_POT_X || (a & 0x1F) == SID_POT_Y) {
 			measurePots(m);
 			m->potPorts = (m->cia[0].pra | ~m->cia[0].ddra) >> 6 & 3;
+			m->potLooked = 4;
 		}
 		return sidRead(&m->sid, a);
 	case 8: case 9: case 10: case 11: return (uint8_t) (m->color[a & 0x3FF] | (m->vic.bus & 0xF0));
@@ -715,6 +724,8 @@ void c64Pads(struct C64* o, uint8_t first, uint8_t second) {
 	keysChanged(o);
 }
 
+bool c64UsesPaddles(const struct C64* o) { return o->m.paddles; }
+
 void c64Pots(struct C64* o, unsigned port, uint8_t x, uint8_t y) {
 	o->m.pots[port & 1][0] = x;
 	o->m.pots[port & 1][1] = y;
@@ -777,7 +788,7 @@ void c64Loaded(struct C64* o) {
 		m->todDue = m->clock;
 	}
 	m->todPart %= videos[o->video].mains;
-	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0, m->potPorts &= 3, m->turned = m->turned != 0, m->firstStick = m->firstStick != 0;
+	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0, m->potPorts &= 3, m->turned = m->turned != 0, m->potLooked = m->potLooked > 4 ? 4 : m->potLooked, m->paddles = m->paddles != 0, m->firstStick = m->firstStick != 0;
 	m->tapeOver = m->tapeOver != 0, m->tapeLevel = m->tapeLevel != 0;
 	if (o->tape) {
 		arqTapeLoaded(o->tape, &m->tape);
