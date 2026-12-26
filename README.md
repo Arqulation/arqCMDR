@@ -1,8 +1,8 @@
 # arqCMDR
 
 An emulator of Commodore's 8-bit computers, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. It begins with the Commodore 64, from cartridges, tapes and programs (`docs/ROADMAP.md` has what's still to come:
-disks, and then the other computers).
+app. It begins with the Commodore 64, from cartridges, tapes, disks and programs (`docs/ROADMAP.md` has what's still
+to come: the other computers).
 
 ## System ROMs
 
@@ -15,6 +15,7 @@ cartridges made for the Max Machine run without them.
 | `kernal-901227-03.bin` | The KERNAL, 8 KB |
 | `chargen-901225-01.bin` | The characters, 4 KB |
 | `kernal-390852-01.bin` | The C64 Games System's KERNAL, 8 KB: its cartridges use it, and one won't start without it |
+| `dos1541-325302-01+901229-05.bin` | The 1541 disk drive's DOS, for games on disk |
 
 ## Building
 

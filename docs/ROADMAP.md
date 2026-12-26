@@ -26,8 +26,12 @@ failures are listed here, and every game of its kind starts and answers the cont
 
 ## 2. The 1541 and disks
 
-- [ ] The drive whole: its own 6502, two 6522s, the ROM the player has, and the head over the disk's surface
-- [ ] .nib, .g64 and .d64, never written to: changes are kept beside the saves
+- [x] The drive whole: its own 6502, two 6522s, the ROM the player has, and the head over the disk's surface. 45 of its 46 test programs
+  pass; the one that doesn't measures how the head swings after a step
+- [x] .nib, .g64 and .d64, never written to: changes are kept beside the saves, and there's a blank disk to save on
+- [x] Noise where nothing was written, which protections look for, also where a .nib heard something else the second time round
+- [ ] Every game on disk starts
+- [ ] Speed on the slowest handheld while a disk loads (the drive's waiting costs next to nothing)
 - [ ] A fast start for the games that still load correctly with it
 
 ## 3. VIC-20
