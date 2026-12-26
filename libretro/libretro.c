@@ -64,7 +64,8 @@ static const struct KeysName keyNames[] = {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_cmdr_region", "Region", NULL,
-		"Auto: NTSC for a game whose name says it was sold in the USA and not Europe, or whose tape says so, else PAL. "
+		"Auto: NTSC for a game whose name says it was sold in the USA or Japan and not Europe, or that it's for the Max "
+		"Machine, or whose tape says so, else PAL. "
 		"PAL: 50 frames a second. NTSC: 60 a second. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { "ntsc_old", "Early NTSC (60 Hz)" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_borders", "Borders", NULL,
@@ -482,7 +483,9 @@ static bool nameHas(const char* word) {
 static void setVideo(void) {
 	const char* const region = optionValue(environ_cb, "arq_cmdr_region");
 	const struct ArqTape* const tape = tapesIn();
-	enum C64Video video = nameHas("USA") && !nameHas("Europe") && !nameHas("World") ? C64_NTSC : C64_PAL;
+	// (The Max Machine was sold in Japan, so its cartridges are for 60 Hz wherever else they went)
+	bool const sixty = nameHas("(MAX)") || ((nameHas("USA") || nameHas("Japan")) && !nameHas("Europe") && !nameHas("World"));
+	enum C64Video video = sixty ? C64_NTSC : C64_PAL;
 	if (tape && tape->video < 4) {
 		static const uint8_t videos[4] = { C64_PAL, C64_NTSC, C64_NTSC_OLD, C64_PAL_N };
 		video = tape->video ? (enum C64Video) videos[tape->video] : video;
