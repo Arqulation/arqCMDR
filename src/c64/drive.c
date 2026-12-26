@@ -10,6 +10,8 @@ enum { TURN = 3200000, NS_NUMBER = 125, NS_OVER = 2 };  // a turn in 16ths of a 
 enum { OUT_MOST = 512 * 8, SWAP = 300000 };
 // The second 6522's port B
 enum { STEPS = 3, MOTOR = 4, LIGHT = 8, UNLOCKED = 0x10, SPEED_SHIFT = 5, NO_SYNC = 0x80 };
+// Where the DOS formats a track
+enum { FORMAT = 0xFAC7, FORMAT_ENDS = 0xFE00 };
 #define NEVER UINT64_MAX
 
 // --- The 6522s
@@ -94,7 +96,10 @@ static uint32_t cellTicks(const struct DriveState* s) { return 4u * (16 - s->spe
 static bool synced(const struct DriveState* s) { return !s->writes && (s->shift & 0x3FF) == 0x3FF; }
 
 static uint8_t diskIn(const struct Drive* d) {
-	bool const locked = d->s.clock < d->s.swapEnds || (d->disk && d->locked);
+	// (The originals of many games have no notch, and one starts formatting its own to see that it can't. Others save on theirs, and an
+	// image doesn't tell: so an original's is covered just for the DOS's format)
+	bool const formats = d->s.cpu.pc >= FORMAT && d->s.cpu.pc < FORMAT_ENDS;
+	bool const locked = d->s.clock < d->s.swapEnds || (d->disk && (d->locked || (formats && arqDiskSurface(d->disk))));
 	return (uint8_t) (0x6F | (locked ? 0 : UNLOCKED) | (synced(&d->s) ? 0 : NO_SYNC));
 }
 
