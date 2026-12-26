@@ -75,6 +75,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"6581: the first C64s', with a darker filter, which plays recorded sounds loudly. 8580: the later ones', "
 		"with a cleaner sound.",
 		NULL, "audio", { { "6581", "6581" }, { "8580", "8580" }, { NULL, NULL } }, "6581" },
+	{ "arq_cmdr_controller", "Controller 1", NULL,
+		"Auto: a joystick, whose left stick is a paddle in a game that reads one. Paddles: the left sticks of controllers 1 "
+		"and 2, and A. Mouse: a 1351, by a mouse or the left stick, with A and B.",
+		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "paddles", "Paddles" }, { "mouse", "Mouse" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_port", "Joystick Port", NULL,
 		"The port controller 1 is in; controller 2 is in the other. Auto: the port the game is seen to read. If "
 		"a game doesn't answer, try the other.",
@@ -136,6 +140,7 @@ static const struct {
 enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
 static bool oskWanted = true;
+static enum { PLUG_AUTO, PLUG_JOYSTICK, PLUG_PADDLES, PLUG_MOUSE } plugged;
 static int firstPort = -1;  // where controller 1 is, from 0; -1 for where the game looks
 
 // The keyboard on the screen, laid out as the C64's own, with the function keys along the top
@@ -163,7 +168,7 @@ static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(ke
 static void giveDescriptors(void) {
 	static const struct OskPage* const pages[] = { &keyboardPage };
 	oskUse(pages, loaded && oskWanted ? 1 : 0);
-	static struct retro_input_descriptor d[2 * 5 + BUTTONS + 2];
+	static struct retro_input_descriptor d[2 * 5 + 3 + BUTTONS + 2];
 	static char names[BUTTONS][24];
 	static const struct {
 		unsigned id;
@@ -177,6 +182,13 @@ static void giveDescriptors(void) {
 		for (int i = 0; i < 5; i++) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id, stick[i].name };
 		}
+	}
+	if (plugged != PLUG_JOYSTICK) {
+		const char* const x = plugged == PLUG_MOUSE ? "Mouse X" : "Paddle";
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, x };
+		d[n++] = plugged == PLUG_MOUSE ?
+			(struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" } :
+			(struct retro_input_descriptor) { 1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, x };
 	}
 	for (int i = 0; i < BUTTONS; i++) {
 		for (const struct KeysName* k = keyNames; k->name; k++) {
@@ -219,6 +231,8 @@ static void readOptions(void) {
 	}
 	fastTape = !optionIs(environ_cb, "arq_cmdr_tape_loading", "real");
 	firstPort = optionIs(environ_cb, "arq_cmdr_port", "1") ? 0 : optionIs(environ_cb, "arq_cmdr_port", "2") ? 1 : -1;
+	plugged = optionIs(environ_cb, "arq_cmdr_controller", "joystick") ? PLUG_JOYSTICK : optionIs(environ_cb, "arq_cmdr_controller", "paddles") ? PLUG_PADDLES :
+		optionIs(environ_cb, "arq_cmdr_controller", "mouse") ? PLUG_MOUSE : PLUG_AUTO;
 	oskWanted = !optionIs(environ_cb, "arq_cmdr_osk", "disabled");
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
@@ -334,6 +348,52 @@ static const struct KeysHeld heldKeys[] = {
 	{ RETROK_LEFT, C64_KEY_RIGHT, C64_KEY_RIGHT_SHIFT }, { RETROK_UNKNOWN, -1, -1 },
 };
 
+static int leftStick(unsigned port, unsigned axis) {
+	return input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, axis);
+}
+
+static uint8_t paddle(unsigned port) {
+	int const x = 128 - leftStick(port, RETRO_DEVICE_ID_ANALOG_X) / 256;
+	return (uint8_t) (x > 255 ? 255 : x < 0 ? 0 : x);
+}
+
+// What's on each port's paddle lines, and the joysticks' lines that a paddle's or a mouse's buttons are on
+static void readPots(bool pads[2][16], uint8_t lines[2], unsigned at) {
+	struct C64Machine* const m = &c64.m;
+	uint8_t pots[2][2] = { { 0xFF, 0xFF }, { 0xFF, 0xFF } };
+	bool const* const p = pads[0];
+	if (plugged == PLUG_MOUSE) {
+		// (Its counts go up to the right and away from the player; the lines have their last six bits)
+		static const unsigned axes[2] = { RETRO_DEVICE_ID_ANALOG_X, RETRO_DEVICE_ID_ANALOG_Y }, moves[2] = { RETRO_DEVICE_ID_MOUSE_X, RETRO_DEVICE_ID_MOUSE_Y };
+		for (unsigned i = 0; i < 2; i++) {
+			int const stick = leftStick(0, axes[i]), by = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, moves[i]) + (abs(stick) > 0x1800 ? stick / 0x1000 : 0);
+			m->mouse[i] = (uint8_t) (m->mouse[i] + (i ? -by : by));
+			pots[at][i] = (uint8_t) (64 + 2 * (m->mouse[i] & 63));
+		}
+		lines[0] = (uint8_t) ((p[RETRO_DEVICE_ID_JOYPAD_A] || input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) ? C64_FIRE : 0) |
+			(p[RETRO_DEVICE_ID_JOYPAD_B] || input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) ? C64_UP : 0));
+	} else {
+		// Auto takes the stick for a paddle from when it's moved until the joystick is
+		if (lines[0] & ~C64_FIRE || plugged == PLUG_JOYSTICK) {
+			m->turned = 0;
+		} else if (m->potPorts && abs(leftStick(0, RETRO_DEVICE_ID_ANALOG_X)) > 0x1800) {
+			m->turned = 1;
+		}
+		if (plugged == PLUG_PADDLES || m->turned) {
+			// (In the port the program looks at them in, unless the player has picked it)
+			unsigned const port = firstPort < 0 && m->potPorts ? !(m->potPorts & 1) : at;
+			pots[port][0] = paddle(0), pots[port][1] = paddle(1);
+			uint8_t const held = (uint8_t) ((p[RETRO_DEVICE_ID_JOYPAD_A] ? C64_LEFT : 0) | (pads[1][RETRO_DEVICE_ID_JOYPAD_A] ? C64_RIGHT : 0));
+			lines[port == at ? 0 : 1] = held, lines[port == at ? 1 : 0] = 0;
+		} else if (p[RETRO_DEVICE_ID_JOYPAD_B]) {
+			// A joystick's second button, which some later games have
+			pots[firstPort < 0 && m->potPorts ? !(m->potPorts & 1) : at][0] = 0;
+		}
+	}
+	c64Pots(&c64, 0, pots[0][0], pots[0][1]);
+	c64Pots(&c64, 1, pots[1][0], pots[1][1]);
+}
+
 static void readInput(void) {
 	static const struct {
 		unsigned id;
@@ -371,7 +431,7 @@ static void readInput(void) {
 		}
 	}
 	for (int i = 0; i < BUTTONS; i++) {
-		if (pads[0][buttons[i].id]) {
+		if (pads[0][buttons[i].id] && !(plugged == PLUG_MOUSE && buttons[i].id == RETRO_DEVICE_ID_JOYPAD_B)) {
 			lines[0] |= buttonKeys[i] == PUSH_UP ? C64_UP : 0;
 			press(buttonKeys[i]);
 		}
@@ -380,6 +440,7 @@ static void readInput(void) {
 		c64Key(&c64, (enum C64Key) key, keysDown[key]);
 	}
 	unsigned const at = firstPort < 0 ? c64StickPort(&c64) : (unsigned) firstPort;
+	readPots(pads, lines, at);
 	c64Pads(&c64, lines[at], lines[!at]);
 }
 

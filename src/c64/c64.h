@@ -71,6 +71,11 @@ struct C64Machine {
 	uint8_t cpuBus;
 	uint8_t keys[8];           // a byte for each of port A's lines
 	uint8_t pads[2];           // the joysticks in ports 1 and 2
+	uint8_t pots[2][2];        // each port's two paddle lines
+	uint64_t potAt;            // when the SID's look at them was last thought of
+	uint8_t potPorts;          // the ports the program last read those of, a bit each
+	uint8_t turned;            // the player is using a paddle, where that's found out by itself
+	uint8_t mouse[2];          // how far a mouse has gone, for whoever keeps it
 	uint8_t lookedWith;        // port A's lines as the program last read port B
 	uint8_t looked;            // the ports the program itself has read this frame, a bit each
 	uint8_t looks[2];          // how steadily it has of late
@@ -133,7 +138,8 @@ void c64Pads(struct C64* o, uint8_t first, uint8_t second);
 // The port of the joystick the program uses, from 0. Most use port 2's (1), which is what this says until one is seen to read port 1
 // all the time and never port 2.
 unsigned c64StickPort(const struct C64* o);
-void c64Paddles(struct C64* o, uint8_t x, uint8_t y);
+// A port's paddle lines (from 0): FF with nothing there, less as a paddle turns right, 0 for a joystick's second button
+void c64Pots(struct C64* o, unsigned port, uint8_t x, uint8_t y);
 // Puts a tape in from its start, or takes it out (NULL); it stays the caller's
 void c64Tape(struct C64* o, const struct ArqTape* tape);
 void c64Play(struct C64* o, bool down);

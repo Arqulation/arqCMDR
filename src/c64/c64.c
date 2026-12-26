@@ -301,6 +301,21 @@ static void judgeLooks(struct C64Machine* m) {
 
 unsigned c64StickPort(const struct C64* o) { return o->m.firstStick ? 0 : 1; }
 
+// The SID measures the paddles every 512 cycles, those of the ports CIA 1's lines 6 and 7 let through. Called before either that
+// or a look at the result.
+static void measurePots(struct C64Machine* m) {
+	if (m->clock >> 9 != m->potAt >> 9) {
+		unsigned const ports = (m->cia[0].pra | ~m->cia[0].ddra) >> 6 & 3;
+		uint8_t least[2] = { 0xFF, 0xFF };
+		for (unsigned n = 0; n < 4; n++) {
+			uint8_t const pot = m->pots[n >> 1][n & 1];
+			least[n & 1] = ports >> (n >> 1) & 1 && pot < least[n & 1] ? pot : least[n & 1];
+		}
+		m->sid.potX = least[0], m->sid.potY = least[1];
+	}
+	m->potAt = m->clock;
+}
+
 // --- The CPU's accesses
 
 static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
@@ -309,6 +324,10 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 	case 0: case 1: case 2: case 3: return vicRead(&m->vic, a);
 	case 4: case 5: case 6: case 7:
 		sidSync(o);
+		if ((a & 0x1F) == SID_POT_X || (a & 0x1F) == SID_POT_Y) {
+			measurePots(m);
+			m->potPorts = (m->cia[0].pra | ~m->cia[0].ddra) >> 6 & 3;
+		}
 		return sidRead(&m->sid, a);
 	case 8: case 9: case 10: case 11: return (uint8_t) (m->color[a & 0x3FF] | (m->vic.bus & 0xF0));
 	case 12: case 13: {
@@ -355,6 +374,9 @@ static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t
 	case 12: case 13: {
 		unsigned const n = a >> 8 & 1, reg = a & 15;
 		ciaSync(m, n);
+		if (!n && (reg == CIA_PRA || reg == CIA_DDRA)) {
+			measurePots(m);
+		}
 		ciaWrite(&m->cia[n], reg, v);
 		if (reg <= CIA_DDRB) {
 			if (!n) {
@@ -523,6 +545,7 @@ void c64Power(struct C64* o) {
 	ciaPower(&m->cia[1], CIA_6526);
 	sidPower(&m->sid, sid);
 	m->sid.muted = muted;
+	memset(m->pots, 0xFF, sizeof(m->pots));
 	arqTapeSeek(&m->tape, 0);
 	m->tapeLevel = 1;
 	m->tapeDue = UINT64_MAX;
@@ -633,9 +656,9 @@ void c64Pads(struct C64* o, uint8_t first, uint8_t second) {
 	keysChanged(o);
 }
 
-void c64Paddles(struct C64* o, uint8_t x, uint8_t y) {
-	o->m.sid.potX = x;
-	o->m.sid.potY = y;
+void c64Pots(struct C64* o, unsigned port, uint8_t x, uint8_t y) {
+	o->m.pots[port & 1][0] = x;
+	o->m.pots[port & 1][1] = y;
 }
 
 void c64Tape(struct C64* o, const struct ArqTape* tape) {
@@ -685,7 +708,7 @@ void c64Loaded(struct C64* o) {
 		m->todDue = m->clock;
 	}
 	m->todPart %= videos[o->video].mains;
-	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0, m->firstStick = m->firstStick != 0;
+	m->play = m->play != 0, m->restore = m->restore != 0, m->freeze = m->freeze != 0, m->potPorts &= 3, m->turned = m->turned != 0, m->firstStick = m->firstStick != 0;
 	m->tapeOver = m->tapeOver != 0, m->tapeLevel = m->tapeLevel != 0;
 	if (o->tape) {
 		arqTapeLoaded(o->tape, &m->tape);
