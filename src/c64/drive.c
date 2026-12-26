@@ -357,16 +357,22 @@ static uint8_t peek(const struct Drive* d, unsigned a) {
 	return a & 0x8000 ? d->rom[a & 0x3FFF] : a & 0x1800 ? 0 : d->s.ram[a & 0x7FF];
 }
 
-// How long the next instruction needs for its part on the serial bus, in halves of a cycle, or 0 when it has none: a read looks at the
-// lines in the middle of its fourth cycle, and a write moves them at the end of it
-static unsigned busHalves(const struct Drive* d) {
+// The next instruction's part on the serial bus, in its fourth cycle: none, a look at the lines, or a move of them
+enum BusPart { NO_PART, LOOKS, MOVES };
+
+static enum BusPart busPart(const struct Drive* d) {
 	unsigned const pc = d->s.cpu.pc;
 	if ((peek(d, pc + 2) & 0x9C) != 0x18) {
-		return 0;
+		return NO_PART;
 	}
 	uint8_t const op = peek(d, pc);
-	return op == 0x8D || op == 0x8E || op == 0x8C ? 8 : 7;
+	return op == 0x8D || op == 0x8E || op == 0x8C ? MOVES : LOOKS;
 }
+
+// When that is, in halves of a cycle: a look is in the middle of the fourth, and lines move at its end. The computer's look is in the
+// middle of its last cycle too. (With these times a program that measures the delay between the two computers, VICE's iec-bus-delay,
+// says 2.94 microseconds where real drives gave its author 2.72 to 3.01.)
+enum { DRIVE_LOOKS = 7, DRIVE_MOVES = 8, COMPUTER_LOOKED = 1 };
 
 // The drive is run up to each time the computer looks at the bus or changes it. An instruction that would do its own part after that waits.
 void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
@@ -377,10 +383,9 @@ void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
 	// (part is how far the computer is ahead of the drive's clock, so it can be a few of the drive's cycles below 0)
 	int64_t ahead = (int64_t) s->part + (int64_t) (cycles * d->ratio);
 	while (ahead > 0) {
-		if (ahead < (int64_t) 5 << 32) {
-			// (The computer's look is in the middle of its cycle too)
-			unsigned const halves = busHalves(d);
-			if (halves && ahead < (int64_t) (halves + looks) << 31) {
+		if (ahead < (int64_t) (DRIVE_MOVES + COMPUTER_LOOKED) << 31) {
+			enum BusPart const part = busPart(d);
+			if (part && ahead < (int64_t) (part == LOOKS ? DRIVE_LOOKS : looks ? DRIVE_MOVES + COMPUTER_LOOKED : DRIVE_MOVES) << 31) {
 				break;
 			}
 		}

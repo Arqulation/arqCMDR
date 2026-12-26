@@ -18,6 +18,7 @@
 //   -r          save and load the state before every frame
 //   -b          only time it
 //   -u HEX      what's in memory here in place of the screen's text
+//   -x HEX      each time the CPU gets here: when, and the last of the program's own instructions before, loops left out
 //   -y FILE     all its memory at the end, as it is
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
@@ -130,6 +131,33 @@ static bool fresh(unsigned pc) {
 	return is;
 }
 
+// The CPU as it ran the last of the program's own instructions, shown when it gets to an address
+static void watched(struct C64* o, unsigned at, unsigned frame) {
+	enum { KEPT = 256 };
+	static struct { uint16_t pc; uint8_t a, x, y, s, p, code[3]; unsigned frame; } ring[KEPT];
+	static unsigned count;
+	const struct M6502* const c = &o->m.cpu;
+	if (c->pc == at) {
+		printf("frame %u at %04X: a=%02X x=%02X y=%02X s=%02X\n", frame, at, c->a, c->x, c->y, c->s);
+		for (unsigned i = count > KEPT ? count - KEPT : 0; i < count; i++) {
+			unsigned const n = i % KEPT;
+			printf(" %u %04X %02X%02X%02X a=%02X x=%02X y=%02X s=%02X p=%02X\n", ring[n].frame, ring[n].pc, ring[n].code[0], ring[n].code[1], ring[n].code[2],
+				ring[n].a, ring[n].x, ring[n].y, ring[n].s, ring[n].p);
+		}
+		count = 0;
+	}
+	const uint8_t* const page = o->reads[c->pc >> 12];
+	if (!page || (page >= o->roms.kernal && page < o->roms.kernal + C64_KERNAL_SIZE) || (page >= o->roms.basic && page < o->roms.basic + C64_BASIC_SIZE) || !fresh(c->pc)) {
+		return;
+	}
+	unsigned const n = count++ % KEPT;
+	ring[n].pc = c->pc, ring[n].a = c->a, ring[n].x = c->x, ring[n].y = c->y, ring[n].s = c->s, ring[n].p = c->p, ring[n].frame = frame;
+	for (unsigned i = 0; i < 3; i++) {
+		unsigned const a = (c->pc + i) & 0xFFFF;
+		ring[n].code[i] = o->reads[a >> 12] ? o->reads[a >> 12][a & 0xFFF] : 0;
+	}
+}
+
 // It does nothing but interrupts: the same instruction is next again after an RTI or a BRK
 static bool circles(struct C64* o) {
 	const struct M6502* const c = &o->m.cpu;
@@ -170,6 +198,7 @@ int main(int argc, char** argv) {
 	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
+	int watch = -1;
 	bool ends = false, stops = false, folds = false;
 	int video = C64_PAL, sidModel = SID_6581;
 	bool ntsc = false, hashes = false, replay = false, bench = false;
@@ -205,6 +234,7 @@ int main(int argc, char** argv) {
 		case 'v': video = atoi(v) & 3; break;
 		case 'm': sidModel = atoi(v) == 8580 ? SID_8580 : SID_6581; break;
 		case 'w': wave = v; break;
+		case 'x': watch = (int) strtoul(v, NULL, 16); break;
 		case 'y': memory = v; break;
 		case 'd': sscanf(v, "%u:%u", &traceAt, &traceCount); break;
 		case 't': type = v; break;
@@ -315,6 +345,10 @@ int main(int argc, char** argv) {
 		}
 		if (stops && n % 25 == 1) {
 			*kept = o->m;
+		}
+		while (watch >= 0 && !o->m.vic.frame) {
+			watched(o, (unsigned) watch, n);
+			c64Step(o);
 		}
 		c64Frame(o);
 		bool round = false;
