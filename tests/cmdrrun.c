@@ -120,6 +120,14 @@ static bool traceLine(const struct C64* o, char* line, size_t size) {
 	return true;
 }
 
+// For leaving loops out of a trace: whether this instruction hasn't run in the last 200
+static bool fresh(unsigned pc) {
+	static unsigned seen[0x10000], ran;
+	bool const is = !seen[pc] || ran - seen[pc] > 200;
+	seen[pc] = ++ran;
+	return is;
+}
+
 // It does nothing but interrupts: the same instruction is next again after an RTI or a BRK
 static bool circles(struct C64* o) {
 	const struct M6502* const c = &o->m.cpu;
@@ -134,7 +142,7 @@ static bool circles(struct C64* o) {
 	return times > 50;
 }
 
-// The CPU has stopped: goes back to the frame's start (was) and shows what it ran up to there
+// The CPU has stopped: goes back to a frame shortly before (was) and shows what it ran up to there
 static void showStop(struct C64* o, const struct C64Machine* was, unsigned frame) {
 	enum { LINES = 20000 };
 	static char lines[LINES][200];
@@ -142,7 +150,9 @@ static void showStop(struct C64* o, const struct C64Machine* was, unsigned frame
 	o->m = *was;
 	c64Loaded(o);
 	while (!o->m.cpu.jammed && !circles(o)) {
-		count += traceLine(o, lines[count % LINES], sizeof(lines[0]));
+		if (fresh(o->m.cpu.pc)) {
+			count += traceLine(o, lines[count % LINES], sizeof(lines[0]));
+		}
 		c64Step(o);
 	}
 	printf("stopped in frame %u\n", frame);
@@ -158,7 +168,7 @@ int main(int argc, char** argv) {
 	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
-	bool ends = false, stops = false;
+	bool ends = false, stops = false, folds = false;
 	int video = C64_PAL, sidModel = SID_6581;
 	bool ntsc = false, hashes = false, replay = false, bench = false;
 	struct { unsigned frame, bits; } pads[64];
@@ -172,8 +182,8 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		char const c = argv[i][1];
-		if (strchr("nhrbej", c)) {
-			stops |= c == 'j';
+		if (strchr("nhrbejl", c)) {
+			stops |= c == 'j', folds |= c == 'l';
 			ends |= c == 'e', ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
 			continue;
 		}
@@ -272,7 +282,7 @@ int main(int argc, char** argv) {
 		c64Key(o, C64_KEY_FREEZE, freezeAt && n >= freezeAt && n < freezeAt + 5);
 		for (; n >= traceAt && traceCount; traceCount--) {
 			char line[200];
-			if (traceLine(o, line, sizeof(line))) {
+			if ((!folds || fresh(o->m.cpu.pc)) && traceLine(o, line, sizeof(line))) {
 				puts(line);
 			}
 			c64Step(o);
@@ -285,7 +295,7 @@ int main(int argc, char** argv) {
 			o->m = *kept;
 			c64Loaded(o);
 		}
-		if (stops) {
+		if (stops && n % 25 == 1) {
 			*kept = o->m;
 		}
 		c64Frame(o);

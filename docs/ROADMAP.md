@@ -15,7 +15,7 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] Save states
 - [ ] The CPU, CIA, VIC-II and SID test programs
 - [ ] Every cartridge in the set starts and answers input: those that use joystick port 1 known by themselves
-- [ ] Every tape in the set loads
+- [ ] Every tape in the set loads: all but a few do (of the first side of each game). Four to look into: one stays white after its last block, two run into their own protection's trap, and one starts with interrupts on
 - [x] The freezers' buttons, Magic Formel, the Expert, the Retro Replay and Nordic Replay
 - [ ] The boards left out for now: Pagefox, EasyFlash's and GMod2's saving
 - [x] The C64GS by itself, and the Max Machine's cartridges at 60 Hz (they use nothing else a C64 doesn't have)
