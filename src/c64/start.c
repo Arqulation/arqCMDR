@@ -69,8 +69,8 @@ static const struct { uint32_t crc; uint8_t hertz; } loaders[] = {
 	{ 0x5786B86B, 50 },  // (another's, whose loop is as long as the drive's takes at 50 Hz)
 };
 
-// The shortest program that loads where BASIC is, and how many blocks it has
-static unsigned starter(struct ArqDisk* disk, uint8_t name[16], unsigned* blocksOf) {
+// The shortest program that loads where BASIC is, and its first sector
+static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256]) {
 	enum { DIRECTORY = 18, SECTORS = 19, MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
 	uint8_t list[256], first[256];
 	unsigned length = 0, least = 0x10000, files = 0;
@@ -93,6 +93,7 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], unsigned* blocks
 			}
 			if (size && (size == 16 || entry[5 + size] == 0xA0)) {
 				memcpy(name, entry + 5, size);
+				memcpy(itsFirst, first, sizeof(first));
 				length = size, least = blocks;
 			}
 		}
@@ -101,26 +102,24 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], unsigned* blocks
 		}
 		at = list[1];
 	}
-	*blocksOf = least;
 	return length;
 }
 
-// The first sector of the disk's first file
-static bool firstSector(struct ArqDisk* disk, uint8_t first[256], unsigned* blocks) {
+// The first sector of the disk's first file, and its name as the directory has it
+static bool firstSector(struct ArqDisk* disk, uint8_t first[256], uint8_t name[16]) {
 	enum { DIRECTORY = 18 };
 	uint8_t list[256];
 	if (!disk || !sector(disk, DIRECTORY, 1, list)) {
 		return false;
 	}
-	*blocks = list[30] | list[31] << 8;
+	memcpy(name, list + 5, 16);
 	return list[3] <= 35 && sector(disk, list[3], list[4], first);
 }
 
 bool c64Moves(struct ArqDisk* disk) {
 	enum { HEAD = 4, SHORTEST = 6, LINES = 64000, BASIC = 0x0801, LEAST = 0x0401 };
-	uint8_t first[256], name[16];
-	unsigned blocks, others;
-	if (!firstSector(disk, first, &blocks)) {
+	uint8_t first[256], name[16], other[16], itsFirst[256];
+	if (!firstSector(disk, first, name)) {
 		return false;
 	}
 	// (All of them kept BASIC a byte after a page's start. The first line says where the second is, right after the 0 that ends it)
@@ -128,14 +127,23 @@ bool c64Moves(struct ArqDisk* disk) {
 	if (at == BASIC || at < LEAST || (at & 0xFF) != 1 || next < at + SHORTEST || next - at > 256 - HEAD || first[HEAD + next - at - 1] || line >= LINES) {
 		return false;
 	}
-	// (Unless a shorter one is there to move BASIC to it)
-	return !starter(disk, name, &others) || others >= blocks;
+	// (Unless another is there to move BASIC and load it, by its name)
+	unsigned size = 0;
+	while (size < sizeof(name) && name[size] != 0xA0) {
+		size++;
+	}
+	bool loaded = false;
+	if (size && starter(disk, other, itsFirst)) {
+		for (unsigned n = HEAD; n + size + 2 <= sizeof(itsFirst) && !loaded; n++) {
+			loaded = itsFirst[n] == '"' && itsFirst[n + 1 + size] == '"' && !memcmp(itsFirst + n + 1, name, size);
+		}
+	}
+	return !loaded;
 }
 
 unsigned c64LoaderHertz(struct ArqDisk* disk) {
-	uint8_t first[256];
-	unsigned blocks;
-	if (!firstSector(disk, first, &blocks)) {
+	uint8_t first[256], name[16];
+	if (!firstSector(disk, first, name)) {
 		return 0;
 	}
 	uint32_t const crc = arqCrc32(first, sizeof(first));
@@ -148,6 +156,6 @@ unsigned c64LoaderHertz(struct ArqDisk* disk) {
 }
 
 unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16]) {
-	unsigned blocks;
-	return starter(disk, name, &blocks);
+	uint8_t first[256];
+	return starter(disk, name, first);
 }

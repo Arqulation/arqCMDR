@@ -99,10 +99,11 @@ static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
 }
 
 // A disk whose first program has a first line of so many bytes, from its address on
-static void movesWith(unsigned blocks, unsigned other, unsigned address, unsigned next, unsigned line, bool ended, bool wanted) {
+static void movesWith(unsigned blocks, const char* other, unsigned address, unsigned next, unsigned line, bool ended, bool wanted) {
 	add(0, 0x82, "MAIN", address, blocks);
 	if (other) {
-		add(1, 0x82, "OTHER", 0x0801, other);
+		add(1, 0x82, "OTHER", 0x0801, 1);
+		memcpy(sectorAt(17, 1) + 100, other, strlen(other));
 	}
 	uint8_t* const first = sectorAt(17, 0);
 	memset(first + 4, 0x99, 252);
@@ -123,12 +124,13 @@ static void movesWith(unsigned blocks, unsigned other, unsigned address, unsigne
 }
 
 static void moves(unsigned address, unsigned next, unsigned line, bool ended, bool wanted) {
-	movesWith(1, 0, address, next, line, ended, wanted);
+	movesWith(1, NULL, address, next, line, ended, wanted);
 }
 
 int main(void) {
-	movesWith(121, 1, 0x1001, 0x100D, 1, true, false);
-	movesWith(1, 20, 0x7001, 0x700C, 1, true, true);
+	movesWith(121, "\"MAIN\",8", 0x1001, 0x100D, 1, true, false);
+	movesWith(5, "\"MAINS\",8 MAIN", 0x0401, 0x040C, 1, true, true);
+	movesWith(1, "", 0x7001, 0x700C, 1, true, true);
 	moves(0x0401, 0x040C, 100, true, true);
 	moves(0x1C01, 0x1CFD, 10, true, true);
 	moves(0x0801, 0x080C, 10, true, false);
