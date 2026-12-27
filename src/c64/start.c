@@ -65,6 +65,7 @@ static const struct { uint32_t crc; uint8_t hertz; } loaders[] = {
 	{ 0x22B4CD56, 60 }, { 0x05D18457, 60 }, { 0xD9922560, 60 },
 	{ 0x6761A41E, 50 }, { 0x828B8068, 50 }, { 0x347DF325, 50 },
 	{ 0x7216EBBC, 50 },  // (another's, which makes its code from a timer's counts)
+	{ 0x5786B86B, 50 },  // (another's, whose loop is as long as the drive's takes at 50 Hz)
 };
 
 unsigned c64LoaderHertz(struct ArqDisk* disk) {
