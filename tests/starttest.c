@@ -1,0 +1,72 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+// Checks which program of a disk is found to start it. The disks are made here.
+#include "start.h"
+
+#include <stdio.h>
+#include <string.h>
+
+enum { SIZE = 683 * 256 };
+
+static uint8_t image[SIZE];
+static unsigned checks, failures;
+
+static uint8_t* sectorAt(unsigned track, unsigned number) {
+	unsigned at = number;
+	for (unsigned t = 1; t < track; t++) {
+		at += t < 18 ? 21 : t < 25 ? 19 : t < 31 ? 18 : 17;
+	}
+	return image + at * 256;
+}
+
+// A file whose first sector is the one with its place in the directory for a number, on track 17
+static void add(unsigned place, unsigned type, const char* name, unsigned address, unsigned blocks) {
+	uint8_t* const list = sectorAt(18, 1 + place / 8 * 3);
+	uint8_t* const entry = list + place % 8 * 32;
+	if (place && place % 8 == 0) {
+		uint8_t* const before = sectorAt(18, 1 + (place / 8 - 1) * 3);
+		before[0] = 18, before[1] = (uint8_t) (1 + place / 8 * 3);
+	}
+	list[0] = 0, list[1] = 0xFF;
+	entry[2] = (uint8_t) type, entry[3] = 17, entry[4] = (uint8_t) place;
+	memset(entry + 5, 0xA0, 16);
+	memcpy(entry + 5, name, strlen(name));
+	entry[30] = (uint8_t) blocks, entry[31] = (uint8_t) (blocks >> 8);
+	uint8_t* const first = sectorAt(17, place);
+	first[1] = 0xFF, first[2] = (uint8_t) address, first[3] = (uint8_t) (address >> 8);
+}
+
+static void check(const char* what, const char* wanted) {
+	uint8_t name[16];
+	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
+	unsigned const length = disk ? c64Starter(disk, name) : 99;
+	checks++;
+	if (length != strlen(wanted) || (length <= 16 && memcmp(name, wanted, length))) {
+		failures++;
+		printf("%s: %.*s, not %s\n", what, length <= 16 ? (int) length : 0, (const char*) name, wanted);
+	}
+	if (disk) {
+		arqDiskClose(disk);
+	}
+	memset(image, 0, SIZE);
+}
+
+int main(void) {
+	check("an empty disk", "");
+	add(0, 0x82, "MAIN", 0x7000, 81);
+	check("no BASIC", "");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "LOADER", 0x0801, 1);
+	check("the one after", "LOADER");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "LEVELS", 0x0801, 300), add(2, 0xC2, "A NAME OF SIXTEEN"+1, 0x0801, 2), add(3, 0x82, "LATER", 0x0801, 2);
+	check("the smallest, and the first of those", " NAME OF SIXTEEN");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x02, "OPEN", 0x0801, 1), add(2, 0x81, "TEXT", 0x0801, 1), add(3, 0x80, "GONE", 0x0801, 1), add(4, 0x82, "A\"B", 0x0801, 1), add(5, 0x82, "GOOD", 0x0801, 9);
+	check("only whole programs that can be typed", "GOOD");
+	for (unsigned n = 0; n < 12; n++) {
+		add(n, 0x82, "DATA", 0x4000, 5);
+	}
+	add(12, 0x82, "START", 0x0801, 1);
+	check("in the directory's second sector", "START");
+	printf("%u checks, %u failures\n", checks, failures);
+	return failures != 0;
+}

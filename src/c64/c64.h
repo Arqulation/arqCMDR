@@ -94,6 +94,7 @@ struct C64Machine {
 	uint8_t started;           // what was to be typed for the player has been
 	uint8_t color[0x400];
 	uint8_t ram[0x10000];
+	uint8_t typed;             // how much of the line that loads a disk's starter has been
 };
 
 struct C64 {

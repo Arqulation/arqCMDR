@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "c64.h"
+#include "start.h"
 
 #include <string.h>
 
@@ -657,21 +658,57 @@ static void pressPlay(struct C64* o) {
 	}
 }
 
+// Whether BASIC has a program: the first line says where the second is
+static bool basicProgram(const struct C64* o) {
+	const uint8_t* const ram = o->m.ram;
+	unsigned const first = ram[0x2B] | ram[0x2C] << 8;
+	return ram[(first + 1) & 0xFFFF] != 0;
+}
+
+// Types what loads a disk's first program, and RUN. Some disks have another first, that neither starts by itself nor is BASIC's, and a
+// line or two of BASIC somewhere after it to load the rest: then it's that one. Its name comes in parts, as ten characters are all that wait.
+static void startDisk(struct C64* o) {
+	enum { FRESH, LOADED, DONE, TYPING, FOUND, PART = 10 };
+	struct C64Machine* const m = &o->m;
+	uint8_t name[16];
+	char line[36] = "NEW\rLOAD\"";  // (NEW, as LOAD left BASIC too little memory if the first went high up)
+	enum { NAME = 9 };
+	unsigned length = 0;
+	if (m->started == TYPING || (m->started == LOADED && !basicProgram(o))) {
+		length = c64Starter(o->drive.disk, name);
+	}
+	if (m->started == FRESH) {
+		c64Type(o, "L\xCF\"*\",8,1\r");  // (LOAD is short for itself, as it can be typed)
+		m->started = LOADED;
+	} else if (length) {
+		memcpy(line + NAME, name, length);
+		memcpy(line + NAME + length, "\",8,1\r", 7);
+		unsigned const all = (unsigned) strlen(line);
+		m->typed = m->started == TYPING ? m->typed : 0;
+		c64Type(o, line + (m->typed < all ? m->typed : all));
+		m->typed += PART;
+		m->started = m->typed < all ? TYPING : FOUND;
+	} else {
+		c64Type(o, "RUN\r");
+		m->started = DONE;
+	}
+}
+
 static void autostart(struct C64* o) {
+	enum { DONE = 2 };
 	bool const disk = o->drive.rom && o->drive.disk && !o->program && !o->tape;
-	if (o->m.started > disk || !(o->tape || o->program || disk) || !c64Ready(o)) {
+	if (o->m.started == DONE || !(o->tape || o->program || disk) || !c64Ready(o)) {
 		return;
 	}
-	o->m.started++;
 	if (disk) {
-		// (Ten characters are all that wait: LOAD is short for itself, as it can be typed)
-		c64Type(o, o->m.started == 1 ? "L\xCF\"*\",8,1\r" : "RUN\r");
-	} else if (o->program) {
-		if (program(o)) {
-			c64Type(o, "RUN\r");
-		}
-	} else {
+		startDisk(o);
+		return;
+	}
+	o->m.started = DONE;
+	if (!o->program) {
 		c64Type(o, "LOAD\rRUN\r");  // (what Shift and RUN/STOP type)
+	} else if (program(o)) {
+		c64Type(o, "RUN\r");
 	}
 }
 
