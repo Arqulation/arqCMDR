@@ -98,7 +98,46 @@ static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
 	memset(image, 0, SIZE);
 }
 
+// A disk whose first program has a first line of so many bytes, from its address on
+static void movesWith(unsigned blocks, unsigned other, unsigned address, unsigned next, unsigned line, bool ended, bool wanted) {
+	add(0, 0x82, "MAIN", address, blocks);
+	if (other) {
+		add(1, 0x82, "OTHER", 0x0801, other);
+	}
+	uint8_t* const first = sectorAt(17, 0);
+	memset(first + 4, 0x99, 252);
+	first[4] = (uint8_t) next, first[5] = (uint8_t) (next >> 8), first[6] = (uint8_t) line, first[7] = (uint8_t) (line >> 8);
+	if (ended && next > address && next - address <= 252) {
+		first[4 + next - address - 1] = 0;
+	}
+	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
+	checks++;
+	if (!disk || c64Moves(disk) != wanted) {
+		failures++;
+		printf("a program at %04X, next line at %04X: should%s move\n", address, next, wanted ? "" : "n't");
+	}
+	if (disk) {
+		arqDiskClose(disk);
+	}
+	memset(image, 0, SIZE);
+}
+
+static void moves(unsigned address, unsigned next, unsigned line, bool ended, bool wanted) {
+	movesWith(1, 0, address, next, line, ended, wanted);
+}
+
 int main(void) {
+	movesWith(121, 1, 0x1001, 0x100D, 1, true, false);
+	movesWith(1, 20, 0x7001, 0x700C, 1, true, true);
+	moves(0x0401, 0x040C, 100, true, true);
+	moves(0x1C01, 0x1CFD, 10, true, true);
+	moves(0x0801, 0x080C, 10, true, false);
+	moves(0x0401, 0x040C, 100, false, false);
+	moves(0x0401, 0x040C, 64000, true, false);
+	moves(0x0401, 0x04FF, 10, true, false);
+	moves(0x0301, 0x030C, 10, true, false);
+	moves(0x4000, 0x400C, 10, true, false);
+	moves(0x4001, 0x3000, 10, true, false);
 	loader(0x7930A370, 0, 60);
 	loader(0x6761A41E, 0, 50);
 	loader(0x6761A41E, 1, 0);

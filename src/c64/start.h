@@ -6,11 +6,16 @@
 
 #include "disk.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // For a disk whose first program doesn't start by itself and isn't BASIC's: the smallest BASIC program on it, as one of a line or two
 // often starts the rest. Gives how long its name is (0 without one), and the name as the directory has it.
 unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16]);
+
+// Whether the disk's first program is BASIC's but was saved where another computer has BASIC (or the same one, moved): then LOAD has to put it
+// where BASIC is here, not where it was
+bool c64Moves(struct ArqDisk* disk);
 
 // 50 or 60 where the loader the disk starts with is known to work on that C64 only, else 0
 unsigned c64LoaderHertz(struct ArqDisk* disk);

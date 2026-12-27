@@ -678,7 +678,7 @@ static void startDisk(struct C64* o) {
 		length = c64Starter(o->drive.disk, name);
 	}
 	if (m->started == FRESH) {
-		c64Type(o, "L\xCF\"*\",8,1\r");  // (LOAD is short for itself, as it can be typed)
+		c64Type(o, c64Moves(o->drive.disk) ? "L\xCF\"*\",8\r" : "L\xCF\"*\",8,1\r");  // (LOAD is short for itself, as it can be typed)
 		m->started = LOADED;
 	} else if (length) {
 		memcpy(line + NAME, name, length);
