@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "c64.h"
+#include "start.h"
 #include "cbm.h"
 #include "crc32.h"
 #include "disks.h"
@@ -69,8 +70,9 @@ static const struct KeysName keyNames[] = {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_cmdr_region", "Region", NULL,
-		"Auto: NTSC for a game whose name says it was sold in the USA or Japan and not Europe, or that it's for the Max "
-		"Machine, or whose tape says so, else PAL. "
+		"Auto: what the disk's loader needs, where it's a known one that works on one of them only. Else NTSC for a game whose "
+		"name says it was sold in the USA or Japan and not Europe, or that it's for the Max Machine, or whose tape says so, "
+		"and PAL for the others. "
 		"PAL: 50 frames a second. NTSC: 60 a second. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { "ntsc_old", "Early NTSC (60 Hz)" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_borders", "Borders", NULL,
@@ -638,7 +640,9 @@ static bool nameHas(const char* word) {
 	return strstr(slash ? slash + 1 : gamePath, word) != NULL;
 }
 
-// The video chip, by the option, the tape or the game's name (No-Intro's, with where it was sold in brackets)
+static unsigned loaderHertz;  // what the loader of the game's first disk needs, or 0. (At a restart another disk may be in)
+
+// The video chip, by the option, the disk, the tape or the game's name (No-Intro's, with where it was sold in brackets)
 static void setVideo(void) {
 	const char* const region = optionValue(environ_cb, "arq_cmdr_region");
 	const struct ArqTape* const tape = tapesIn();
@@ -649,6 +653,7 @@ static void setVideo(void) {
 		static const uint8_t videos[4] = { C64_PAL, C64_NTSC, C64_NTSC_OLD, C64_PAL_N };
 		video = tape->video ? (enum C64Video) videos[tape->video] : video;
 	}
+	video = loaderHertz ? loaderHertz == 60 ? C64_NTSC : C64_PAL : video;
 	video = region && !strcmp(region, "pal") ? C64_PAL : region && !strcmp(region, "ntsc") ? C64_NTSC : region && !strcmp(region, "ntsc_old") ? C64_NTSC_OLD : video;
 	c64SetVideo(&c64, video);
 	c64.autostart = !optionIs(environ_cb, "arq_cmdr_autostart", "disabled");
@@ -750,6 +755,7 @@ static void unload(void) {
 	}
 	disksClose();
 	onDisk = false;
+	loaderHertz = 0;
 	c64.drive.disk = NULL, c64.drive.rom = NULL;
 	cartClose(&c64.cart);
 	free(program);
@@ -827,6 +833,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		arqLoadError(environ_cb, logger, "arqCMDR", "%s isn't in the system folder, and this game needs it", romFiles[missing].what);
 		return false;
 	}
+	loaderHertz = onDisk ? c64LoaderHertz(c64.drive.disk) : 0;
 	setVideo();
 	c64Power(&c64);
 	loaded = true;

@@ -4,6 +4,8 @@
 // Checks which program of a disk is found to start it. The disks are made here.
 #include "start.h"
 
+#include "crc32.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -52,7 +54,54 @@ static void check(const char* what, const char* wanted) {
 	memset(image, 0, SIZE);
 }
 
+// A disk whose first program begins with a sector of this CRC (or one off it): its last four bytes are made to fit
+static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
+	add(0, 0x82, "MAIN", 0x02ED, 1);
+	uint8_t* const first = sectorAt(17, 0);
+	uint32_t const was = arqCrc32(first, 256);
+	uint32_t changes[32], bits[32];  // what each bit there changes in the CRC, which never depends on the rest: 32 equations
+	for (unsigned b = 0; b < 32; b++) {
+		first[252 + b / 8] = (uint8_t) (1u << b % 8);
+		changes[b] = arqCrc32(first, 256) ^ was, bits[b] = 1u << b;
+		first[252 + b / 8] = 0;
+	}
+	uint32_t last = 0;
+	for (unsigned c = 0; c < 32; c++) {
+		unsigned p = c;
+		while (!(changes[p] >> c & 1)) {
+			p++;
+		}
+		uint32_t const change = changes[p], bit = bits[p];
+		changes[p] = changes[c], bits[p] = bits[c], changes[c] = change, bits[c] = bit;
+		for (unsigned r = 0; r < 32; r++) {
+			if (r != c && changes[r] >> c & 1) {
+				changes[r] ^= change, bits[r] ^= bit;
+			}
+		}
+	}
+	for (unsigned c = 0; c < 32; c++) {
+		last ^= (was ^ crc ^ off) >> c & 1 ? bits[c] : 0;
+	}
+	for (unsigned i = 0; i < 4; i++) {
+		first[252 + i] = (uint8_t) (last >> i * 8);
+	}
+	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
+	unsigned const hertz = disk ? c64LoaderHertz(disk) : 99;
+	checks++;
+	if (hertz != wanted) {
+		failures++;
+		printf("a loader of CRC %08X: %u Hz, not %u\n", crc ^ off, hertz, wanted);
+	}
+	if (disk) {
+		arqDiskClose(disk);
+	}
+	memset(image, 0, SIZE);
+}
+
 int main(void) {
+	loader(0x7930A370, 0, 60);
+	loader(0x6761A41E, 0, 50);
+	loader(0x6761A41E, 1, 0);
 	check("an empty disk", "");
 	add(0, 0x82, "MAIN", 0x7000, 81);
 	check("no BASIC", "");

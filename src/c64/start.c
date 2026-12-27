@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "start.h"
 
+#include "crc32.h"
+
 #include <stdbool.h>
 #include <string.h>
 
@@ -54,6 +56,30 @@ static bool sector(struct ArqDisk* disk, unsigned track, unsigned number, uint8_
 		}
 	}
 	return false;
+}
+
+// Loaders that count cycles, by the CRC of the first sector of the disk's first program: each works on one kind of C64 only. The first
+// nine are versions of one maker's: one for 50 Hz waits a cycle less for each byte than the same for 60 Hz.
+static const struct { uint32_t crc; uint8_t hertz; } loaders[] = {
+	{ 0x65CC0D0C, 60 }, { 0x7930A370, 60 }, { 0x75046974, 60 },
+	{ 0x22B4CD56, 60 }, { 0x05D18457, 60 }, { 0xD9922560, 60 },
+	{ 0x6761A41E, 50 }, { 0x828B8068, 50 }, { 0x347DF325, 50 },
+	{ 0x7216EBBC, 50 },  // (another's, which makes its code from a timer's counts)
+};
+
+unsigned c64LoaderHertz(struct ArqDisk* disk) {
+	enum { DIRECTORY = 18 };
+	uint8_t list[256], first[256];
+	if (!disk || !sector(disk, DIRECTORY, 1, list) || list[3] > 35 || !sector(disk, list[3], list[4], first)) {
+		return 0;
+	}
+	uint32_t const crc = arqCrc32(first, sizeof(first));
+	for (unsigned n = 0; n < sizeof(loaders) / sizeof(*loaders); n++) {
+		if (loaders[n].crc == crc) {
+			return loaders[n].hertz;
+		}
+	}
+	return 0;
 }
 
 unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16]) {
