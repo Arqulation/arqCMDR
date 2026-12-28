@@ -467,12 +467,18 @@ static __attribute__((noinline)) uint8_t readLast(struct C64* o, unsigned a) {
 
 // Some games on disk came with a dongle for the cassette port, which holds the line that says a button is down. They look at that line
 // alone, over and over, and with no tape there's no other use in it. So the dongle goes in when a program does that: it isn't
-// there before, as the KERNAL runs the motor with that line low, and the port reads differently.
+// there before, as the KERNAL runs the motor with that line low, and the port reads differently. The KERNAL looks at it as well,
+// and a program that runs a copy of it in RAM isn't one that looks.
 static bool wantsDongle(const struct C64* o) {
 	if (!o->drive.rom || !o->drive.disk || o->tape) {
 		return false;
 	}
+	enum { KEYS = 0xEA61, PLAY = 0xF830, STILL = 0xF834 };
 	const struct M6502* const c = &o->m.cpu;
+	unsigned const from = c->pc - 2u;
+	if (from == KEYS || from == PLAY || from == STILL) {
+		return false;
+	}
 	uint8_t op[4];
 	for (unsigned n = 0; n < 4; n++) {
 		uint16_t const at = (uint16_t) (c->pc - 2 + n);
