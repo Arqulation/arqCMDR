@@ -21,4 +21,7 @@ bool c64Moves(struct ArqDisk* disk);
 // 50 or 60 where the loader the disk starts with is known to work on that C64 only, else 0
 unsigned c64LoaderHertz(struct ArqDisk* disk);
 
+// Whether that loader only works with the CIAs of later C64s, the 6526A
+bool c64LoaderLaterCias(struct ArqDisk* disk);
+
 #endif

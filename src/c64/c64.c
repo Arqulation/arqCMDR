@@ -589,8 +589,9 @@ void c64Power(struct C64* o) {
 		m->ram[a] = ((a >> 6 ^ a >> 14) & 1) ? 0xFF : 0;
 	}
 	vicPower(&m->vic, videos[o->video].vic);
-	ciaPower(&m->cia[0], CIA_6526);
-	ciaPower(&m->cia[1], CIA_6526);
+	enum CiaKind const kind = o->laterCias ? CIA_6526A : CIA_6526;
+	ciaPower(&m->cia[0], kind);
+	ciaPower(&m->cia[1], kind);
 	sidPower(&m->sid, sid);
 	m->sid.muted = muted;
 	memset(m->pots, 0xFF, sizeof(m->pots));
@@ -827,7 +828,7 @@ void c64Loaded(struct C64* o) {
 		}
 	}
 	for (unsigned n = 0; n < 2; n++) {
-		m->cia[n].kind = CIA_6526;
+		m->cia[n].kind = o->laterCias ? CIA_6526A : CIA_6526;
 		if (m->ciaDue[n] > m->clock + C64_NEVER) {
 			m->ciaDue[n] = m->clock;
 		}

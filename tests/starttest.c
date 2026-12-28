@@ -97,6 +97,10 @@ static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
 	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
 	unsigned const hertz = disk ? c64LoaderHertz(disk) : 99;
 	checks++;
+	if (disk && c64LoaderLaterCias(disk) != ((crc ^ off) == 0xB998E73C)) {
+		failures++;
+		printf("a loader of CRC %08X: which CIAs\n", crc ^ off);
+	}
 	if (hertz != wanted) {
 		failures++;
 		printf("a loader of CRC %08X: %u Hz, not %u\n", crc ^ off, hertz, wanted);
@@ -153,6 +157,8 @@ int main(void) {
 	loader(0x7930A370, 0, 60);
 	loader(0x6761A41E, 0, 50);
 	loader(0x6761A41E, 1, 0);
+	loader(0xB998E73C, 0, 0);
+	loader(0xB998E73C, 1, 0);
 	check("an empty disk", "");
 	add(0, 0x82, "MAIN", 0x7000, 81);
 	check("no BASIC", "");

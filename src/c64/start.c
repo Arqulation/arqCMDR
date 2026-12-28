@@ -214,12 +214,20 @@ bool c64Moves(struct ArqDisk* disk) {
 	return !loaded;
 }
 
-unsigned c64LoaderHertz(struct ArqDisk* disk) {
+// The CRC of the first sector of the disk's first program, or 0
+static uint32_t firstCrc(struct ArqDisk* disk) {
 	uint8_t first[256], name[16];
-	if (!firstSector(disk, first, name)) {
-		return 0;
-	}
-	uint32_t const crc = arqCrc32(first, sizeof(first));
+	return firstSector(disk, first, name) ? arqCrc32(first, sizeof(first)) : 0;
+}
+
+bool c64LoaderLaterCias(struct ArqDisk* disk) {
+	// It waits for timer B in a loop of 9 cycles while the timer takes 126, so it always looks at the same moment of it: with the older
+	// chip that's where the timer's flag gets lost, every time
+	return firstCrc(disk) == 0xB998E73C;
+}
+
+unsigned c64LoaderHertz(struct ArqDisk* disk) {
+	uint32_t const crc = firstCrc(disk);
 	for (unsigned n = 0; n < sizeof(loaders) / sizeof(*loaders); n++) {
 		if (loaders[n].crc == crc) {
 			return loaders[n].hertz;

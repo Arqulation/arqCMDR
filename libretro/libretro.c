@@ -834,6 +834,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	loaderHertz = onDisk ? c64LoaderHertz(c64.drive.disk) : 0;
+	c64.laterCias = onDisk && c64LoaderLaterCias(c64.drive.disk);
 	setVideo();
 	c64Power(&c64);
 	loaded = true;

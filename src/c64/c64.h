@@ -102,6 +102,7 @@ struct C64Machine {
 struct C64 {
 	struct C64Machine m;
 	enum C64Video video;
+	bool laterCias;  // it has the 6526A of later C64s. For the next c64Power
 	struct C64Roms roms;
 	struct Cart cart;
 	const struct ArqTape* tape;

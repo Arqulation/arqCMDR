@@ -202,6 +202,7 @@ int main(int argc, char** argv) {
 	int watch = -1;
 	bool ends = false, stops = false, folds = false, notched = true;
 	int video = C64_PAL, sidModel = SID_6581;
+	bool laterCias = false;  // -L 1: a later C64's
 	bool ntsc = false, hashes = false, replay = false, bench = false;
 	struct { unsigned frame, bits; } pads[64];
 	if (argc < 2) {
@@ -234,6 +235,7 @@ int main(int argc, char** argv) {
 		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
 		case 'v': video = atoi(v) & 3; break;
 		case 'm': sidModel = atoi(v) == 8580 ? SID_8580 : SID_6581; break;
+		case 'L': laterCias = atoi(v) != 0; break;
 		case 'w': wave = v; break;
 		case 'x': watch = (int) strtoul(v, NULL, 16); break;
 		case 'y': memory = v; break;
@@ -306,6 +308,7 @@ int main(int argc, char** argv) {
 	}
 	o->tape = tape;
 	sidSetModel(&o->m.sid, (enum SidModel) sidModel);
+	o->laterCias = laterCias;
 	c64Power(o);
 	o->m.started = type && disk ? 2 : 0;  // (what's typed is what starts, then)
 	FILE* const sound = wave ? fopen(wave, "wb") : NULL;
