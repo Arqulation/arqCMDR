@@ -24,6 +24,9 @@ bool c64Moves(struct ArqDisk* disk);
 // 50 or 60 where the loader the disk starts with is known to work on that C64 only, else 0
 unsigned c64LoaderHertz(struct ArqDisk* disk);
 
+// Where the disk's first program is started with a SYS that the player had to know, or 0
+unsigned c64StartsAt(struct ArqDisk* disk);
+
 // Whether the disk's first program has to be loaded with the drive's number in its name, as 0:*
 bool c64NamesDrive(struct ArqDisk* disk);
 

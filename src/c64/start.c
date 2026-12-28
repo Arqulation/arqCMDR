@@ -241,6 +241,11 @@ bool c64LoaderLaterCias(struct ArqDisk* disk) {
 	return firstCrc(disk) == 0xB998E73C;
 }
 
+unsigned c64StartsAt(struct ArqDisk* disk) {
+	// It's where BASIC's programs are, but its first line is empty: the code after it is what starts it
+	return firstCrc(disk) == 0xC5E06AC5 ? 0x812 : 0;
+}
+
 bool c64NamesDrive(struct ArqDisk* disk) {
 	// It runs code in the drive from the buffer where the directory's first sector goes. Without the number, DOS has looked for a second
 	// drive by then, and keeps that buffer for its map

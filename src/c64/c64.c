@@ -4,6 +4,7 @@
 #include "c64.h"
 #include "start.h"
 
+#include <stdio.h>
 #include <string.h>
 
 // The clocks: the CPU's cycles a second are the crystal's by 18 (PAL) or 14 (NTSC), times the chip's own ratios
@@ -682,6 +683,14 @@ static void startDisk(struct C64* o) {
 	char line[36] = "NEW\rLOAD\"";  // (NEW, as LOAD left BASIC too little memory if the first went high up)
 	enum { NAME = 9 };
 	unsigned length = 0;
+	unsigned const at = m->started == LOADED ? c64StartsAt(o->drive.disk) : 0;
+	if (at) {
+		char start[12];
+		snprintf(start, sizeof(start), "SYS%u\r", at);
+		c64Type(o, start);
+		m->started = DONE, m->again = 1;
+		return;
+	}
 	if (m->started == DONE) {
 		if (m->again || memcmp(m->loadedTo, m->ram + LOAD_END, 2)) {
 			return;
