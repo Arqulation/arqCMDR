@@ -69,21 +69,64 @@ static const struct { uint32_t crc; uint8_t hertz; } loaders[] = {
 	{ 0x5786B86B, 50 },  // (another's, whose loop is as long as the drive's takes at 50 Hz)
 };
 
-// The shortest program that loads where BASIC is, and its first sector
+// Where the program with this first sector ends in memory, or near it: only the last sector says how much of it is used
+static unsigned programEnd(const uint8_t first[256], unsigned blocks) {
+	enum { HEAD = 4, EACH = 254 };
+	return (first[2] | first[3] << 8) + (first[0] ? blocks * EACH - 2 : first[1] + 1u - HEAD);
+}
+
+// Whether loading it is enough to start it: it goes over the stack, or over the KERNAL's vectors for what LOAD does next
+static bool startsItself(const uint8_t first[256], unsigned blocks) {
+	enum { STACK = 0x0100, STACK_END = 0x0200, VECTORS = 0x0300, VECTORS_END = 0x0334 };
+	unsigned const at = first[2] | first[3] << 8;
+	return at >= STACK && at < VECTORS_END && (at < STACK_END || programEnd(first, blocks) > VECTORS);
+}
+
+// Where a program of BASIC's goes with a SYS that's the first thing in it, 0 for another
+static unsigned sysTo(const uint8_t first[256]) {
+	enum { LINE = 8, SYS = 0x9E };
+	unsigned n = LINE, to = 0;
+	if (first[n++] != SYS) {
+		return 0;
+	}
+	while (first[n] == ' ') {
+		n++;
+	}
+	for (; first[n] >= '0' && first[n] <= '9' && to < 0x10000; n++) {
+		to = to * 10 + first[n] - '0';
+	}
+	return first[n] ? 0 : to;
+}
+
+// The program that starts the rest of a disk whose first doesn't: one that starts itself, else the shortest that loads where BASIC is.
+// Gives its name and its first sector
 static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256]) {
 	enum { DIRECTORY = 18, SECTORS = 19, MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
 	uint8_t list[256], first[256];
-	unsigned length = 0, least = 0x10000, files = 0;
-	for (unsigned at = 1, n = 0; n < SECTORS && at < SECTORS && sector(disk, DIRECTORY, at, list); n++) {
-		for (unsigned e = 0; e < 256 && files < MOST; e += 32) {
+	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0;
+	bool itself = false;
+	for (unsigned at = 1, n = 0; n < SECTORS && at < SECTORS && !itself && sector(disk, DIRECTORY, at, list); n++) {
+		for (unsigned e = 0; e < 256 && files < MOST && !itself; e += 32) {
 			const uint8_t* const entry = list + e;
 			unsigned const blocks = entry[30] | entry[31] << 8;
 			// (Whole programs; whether one is locked is no matter)
-			if ((entry[2] & 0x8F) != PROGRAM || !blocks || blocks >= least) {
+			if ((entry[2] & 0x8F) != PROGRAM || !blocks) {
 				continue;
 			}
 			files++;
-			if (entry[3] > 35 || !sector(disk, entry[3], entry[4], first) || (first[2] | first[3] << 8) != BASIC) {
+			if (entry[3] > 35 || !sector(disk, entry[3], entry[4], first)) {
+				continue;
+			}
+			unsigned const start = first[2] | first[3] << 8, end = programEnd(first, blocks);
+			if (!n && !e) {
+				loaded = start, loadedEnd = end;  // (the first, which is in memory by now)
+			} else {
+				itself = startsItself(first, blocks);
+			}
+			// (One that only goes to what isn't there yet is for a player who has loaded that by hand)
+			unsigned const to = sysTo(first);
+			bool const there = !to || (to >= start && to < end) || (to >= loaded && to < loadedEnd) || (to >= 0xA000 && to < 0xC000) || to >= 0xE000;
+			if (!itself && (start != BASIC || blocks >= least || !there)) {
 				continue;
 			}
 			// (A quote would end the name where it's typed)
@@ -95,6 +138,8 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 				memcpy(name, entry + 5, size);
 				memcpy(itsFirst, first, sizeof(first));
 				length = size, least = blocks;
+			} else {
+				itself = false;
 			}
 		}
 		if (list[0] != DIRECTORY) {

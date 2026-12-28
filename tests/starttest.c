@@ -36,7 +36,14 @@ static void add(unsigned place, unsigned type, const char* name, unsigned addres
 	memcpy(entry + 5, name, strlen(name));
 	entry[30] = (uint8_t) blocks, entry[31] = (uint8_t) (blocks >> 8);
 	uint8_t* const first = sectorAt(17, place);
-	first[1] = 0xFF, first[2] = (uint8_t) address, first[3] = (uint8_t) (address >> 8);
+	first[0] = blocks > 1 ? 17 : 0, first[1] = 0xFF, first[2] = (uint8_t) address, first[3] = (uint8_t) (address >> 8);
+}
+
+// Makes a program's first line SYS and this
+static void sys(unsigned place, const char* to) {
+	uint8_t* const first = sectorAt(17, place);
+	first[8] = 0x9E;
+	memcpy(first + 9, to, strlen(to) + 1);
 }
 
 static void check(const char* what, const char* wanted) {
@@ -157,6 +164,26 @@ int main(void) {
 	}
 	add(12, 0x82, "START", 0x0801, 1);
 	check("in the directory's second sector", "START");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "SHORT", 0x0801, 1), add(2, 0x82, "STACK", 0x0100, 2), add(3, 0x82, "LATER", 0x02A7, 1);
+	check("the first that starts itself", "STACK");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "LINE", 0x0801, 3), add(2, 0x82, "VECTORS", 0x032C, 3);
+	check("one over a vector", "VECTORS");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "BUFFER", 0x0334, 1), add(2, 0x82, "LINE", 0x0801, 3), add(3, 0x82, "ZERO", 0x00FF, 1);
+	check("not one beside the vectors or the stack", "LINE");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "LOW", 0x0202, 1), add(2, 0x82, "LINE", 0x0801, 3);
+	sectorAt(17, 1)[1] = 0x80;
+	check("not one that ends before the vectors", "LINE");
+	add(0, 0x82, "MAIN", 0x0200, 2), add(1, 0x82, "LINE", 0x0801, 3);
+	check("not the first again", "LINE");
+	add(0, 0x82, "MAIN", 0x09E0, 5), add(1, 0x82, "START", 0x0801, 1), add(2, 0x82, "ALL", 0x0801, 8);
+	sys(1, "9728");
+	check("not a SYS to what isn't there", "ALL");
+	add(0, 0x82, "MAIN", 0x2500, 5), add(1, 0x82, "START", 0x0801, 1), add(2, 0x82, "ALL", 0x0801, 8);
+	sys(1, " 9728");
+	check("a SYS to the first program", "START");
+	add(0, 0x82, "MAIN", 0x7000, 5), add(1, 0x82, "START", 0x0801, 1), add(2, 0x82, "ALL", 0x0801, 8);
+	sys(1, "2061");
+	check("a SYS to itself", "START");
 	printf("%u checks, %u failures\n", checks, failures);
 	return failures != 0;
 }

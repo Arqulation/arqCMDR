@@ -665,8 +665,8 @@ static bool basicProgram(const struct C64* o) {
 	return ram[(first + 1) & 0xFFFF] != 0;
 }
 
-// Types what loads a disk's first program, and RUN. Some disks have another first, that neither starts by itself nor is BASIC's, and a
-// line or two of BASIC somewhere after it to load the rest: then it's that one. Its name comes in parts, as ten characters are all that wait.
+// Types what loads a disk's first program, and RUN. Some disks have another first, that neither starts by itself nor is BASIC's, and
+// something after it that starts the rest (c64Starter finds it): then it's that one. Its name comes in parts, as ten characters are all that wait.
 static void startDisk(struct C64* o) {
 	enum { FRESH, LOADED, DONE, TYPING, FOUND, PART = 10 };
 	struct C64Machine* const m = &o->m;
