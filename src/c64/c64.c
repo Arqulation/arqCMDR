@@ -667,15 +667,25 @@ static bool basicProgram(const struct C64* o) {
 
 // Types what loads a disk's first program, and RUN. Some disks have another first, that neither starts by itself nor is BASIC's, and
 // something after it that starts the rest (c64Starter finds it): then it's that one. Its name comes in parts, as ten characters are all that wait.
+// So it is where the first ran, loaded nothing and ended: one that clears the scores, say.
 static void startDisk(struct C64* o) {
-	enum { FRESH, LOADED, DONE, TYPING, FOUND, PART = 10 };
+	enum { FRESH, LOADED, DONE, TYPING, FOUND, PART = 10, LOAD_END = 0xAE };
 	struct C64Machine* const m = &o->m;
 	uint8_t name[16];
 	char line[36] = "NEW\rLOAD\"";  // (NEW, as LOAD left BASIC too little memory if the first went high up)
 	enum { NAME = 9 };
 	unsigned length = 0;
-	if (m->started == TYPING || (m->started == LOADED && !basicProgram(o))) {
-		length = c64Starter(o->drive.disk, name);
+	if (m->started == DONE) {
+		if (m->again || memcmp(m->loadedTo, m->ram + LOAD_END, 2)) {
+			return;
+		}
+		m->again = 1;
+		length = c64Starter(o->drive.disk, name, true);
+		if (!length) {
+			return;
+		}
+	} else if (m->started == TYPING || (m->started == LOADED && !basicProgram(o))) {
+		length = c64Starter(o->drive.disk, name, m->again);
 	}
 	if (m->started == FRESH) {
 		c64Type(o, c64Moves(o->drive.disk) ? "L\xCF\"*\",8\r" : "L\xCF\"*\",8,1\r");  // (LOAD is short for itself, as it can be typed)
@@ -691,13 +701,14 @@ static void startDisk(struct C64* o) {
 	} else {
 		c64Type(o, "RUN\r");
 		m->started = DONE;
+		memcpy(m->loadedTo, m->ram + LOAD_END, 2);
 	}
 }
 
 static void autostart(struct C64* o) {
 	enum { DONE = 2 };
 	bool const disk = o->drive.rom && o->drive.disk && !o->program && !o->tape;
-	if (o->m.started == DONE || !(o->tape || o->program || disk) || !c64Ready(o)) {
+	if ((o->m.started == DONE && (!disk || o->m.again)) || !(o->tape || o->program || disk) || !c64Ready(o)) {
 		return;
 	}
 	if (disk) {

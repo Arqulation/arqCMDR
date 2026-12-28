@@ -46,10 +46,10 @@ static void sys(unsigned place, const char* to) {
 	memcpy(first + 9, to, strlen(to) + 1);
 }
 
-static void check(const char* what, const char* wanted) {
+static void checkAll(const char* what, const char* wanted, bool again) {
 	uint8_t name[16];
 	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
-	unsigned const length = disk ? c64Starter(disk, name) : 99;
+	unsigned const length = disk ? c64Starter(disk, name, again) : 99;
 	checks++;
 	if (length != strlen(wanted) || (length <= 16 && memcmp(name, wanted, length))) {
 		failures++;
@@ -60,6 +60,8 @@ static void check(const char* what, const char* wanted) {
 	}
 	memset(image, 0, SIZE);
 }
+
+static void check(const char* what, const char* wanted) { checkAll(what, wanted, false); }
 
 // A disk whose first program begins with a sector of this CRC (or one off it): its last four bytes are made to fit
 static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
@@ -145,7 +147,8 @@ int main(void) {
 	moves(0x0401, 0x040C, 64000, true, false);
 	moves(0x0401, 0x04FF, 10, true, false);
 	moves(0x0301, 0x030C, 10, true, false);
-	moves(0x4000, 0x400C, 10, true, false);
+	moves(0x4000, 0x400C, 10, true, true);
+	moves(0x0800, 0x080C, 10, false, false);
 	moves(0x4001, 0x3000, 10, true, false);
 	loader(0x7930A370, 0, 60);
 	loader(0x6761A41E, 0, 50);
@@ -173,6 +176,11 @@ int main(void) {
 	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "STACK", 0x0100, 2), add(2, 0x82, "PRINTS", 0x0801, 3);
 	memcpy(sectorAt(17, 2) + 4, load, 9);
 	check("but not BASIC that only clears the screen", "STACK");
+	add(0, 0x82, "SCORES", 0x0801, 1), add(1, 0x82, "PRINTS", 0x0801, 1), add(2, 0x82, "LOADS", 0x0801, 3);
+	memcpy(sectorAt(17, 0) + 4, load, 9), memcpy(sectorAt(17, 1) + 4, load, 9), memcpy(sectorAt(17, 2) + 4, load, sizeof(load));
+	checkAll("another that loads more, after the first did nothing", "LOADS", true);
+	add(0, 0x82, "ONLY", 0x0801, 3), memcpy(sectorAt(17, 0) + 4, load, sizeof(load));
+	checkAll("not the first again", "", true);
 	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "LINE", 0x0801, 3), add(2, 0x82, "VECTORS", 0x032C, 3);
 	check("one over a vector", "VECTORS");
 	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "BUFFER", 0x0334, 1), add(2, 0x82, "LINE", 0x0801, 3), add(3, 0x82, "ZERO", 0x00FF, 1);

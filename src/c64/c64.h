@@ -95,6 +95,8 @@ struct C64Machine {
 	uint8_t color[0x400];
 	uint8_t ram[0x10000];
 	uint8_t typed;             // how much of the line that loads a disk's starter has been
+	uint8_t again;             // it's the second one that's loaded, as the first did nothing
+	uint8_t loadedTo[2];       // where the last LOAD ended when RUN was typed
 };
 
 struct C64 {

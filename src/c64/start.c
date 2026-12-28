@@ -114,9 +114,22 @@ static bool loadsMore(const uint8_t first[256]) {
 	return false;
 }
 
+// Whether a program is BASIC's but was saved from another place. All computers but one kept BASIC a byte after a page's start, and some
+// programs were saved with that page as their address. The first line says where the second is, right after the 0 that ends it
+static bool moved(const uint8_t first[256]) {
+	enum { HEAD = 4, SHORTEST = 6, LINES = 64000, BASIC = 0x0801, LEAST = 0x0400, PAGE = 0xFF };
+	unsigned const at = first[2] | first[3] << 8, next = first[4] | first[5] << 8, line = first[6] | first[7] << 8;
+	if (at == BASIC || at < LEAST || (at & PAGE) > 1 || next < at + SHORTEST || next - at > 256 - HEAD || line >= LINES) {
+		return false;
+	}
+	unsigned const end = HEAD + next - at - 1;
+	return !first[end] || (!(at & PAGE) && !first[end - 1]);
+}
+
 // The program that starts the rest of a disk whose first doesn't: the shortest that loads where BASIC is, unless it loads nothing more
-// and there's one that starts itself. Gives its name and its first sector
-static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256]) {
+// and there's one that starts itself. Gives its name and its first sector. After the first has run and done nothing (again), it's another
+// of BASIC's that loads more.
+static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256], bool again) {
 	enum { DIRECTORY = 18, SECTORS = 19, MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
 	uint8_t list[256], first[256];
 	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0, itselfLength = 0;
@@ -150,7 +163,8 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 			// (One that only goes to what isn't there yet is for a player who has loaded that by hand)
 			unsigned const to = sysTo(first);
 			bool const there = !to || (to >= start && to < end) || (to >= loaded && to < loadedEnd) || (to >= 0xA000 && to < 0xC000) || to >= 0xE000;
-			if (typed && start == BASIC && blocks < least && there) {
+			bool const tried = again && ((!n && !e) || !loadsMore(first));
+			if (typed && start == BASIC && blocks < least && there && !tried) {
 				memcpy(name, entry + 5, size);
 				memcpy(itsFirst, first, sizeof(first));
 				length = size, least = blocks;
@@ -161,7 +175,7 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 		}
 		at = list[1];
 	}
-	if (itselfLength && !(length && loadsMore(itsFirst))) {
+	if (itselfLength && !again && !(length && loadsMore(itsFirst))) {
 		memcpy(name, itself, itselfLength);
 		memcpy(itsFirst, itselfFirst, sizeof(itselfFirst));
 		length = itselfLength;
@@ -181,14 +195,9 @@ static bool firstSector(struct ArqDisk* disk, uint8_t first[256], uint8_t name[1
 }
 
 bool c64Moves(struct ArqDisk* disk) {
-	enum { HEAD = 4, SHORTEST = 6, LINES = 64000, BASIC = 0x0801, LEAST = 0x0401 };
+	enum { HEAD = 4 };
 	uint8_t first[256], name[16], other[16], itsFirst[256];
-	if (!firstSector(disk, first, name)) {
-		return false;
-	}
-	// (All of them kept BASIC a byte after a page's start. The first line says where the second is, right after the 0 that ends it)
-	unsigned const at = first[2] | first[3] << 8, next = first[4] | first[5] << 8, line = first[6] | first[7] << 8;
-	if (at == BASIC || at < LEAST || (at & 0xFF) != 1 || next < at + SHORTEST || next - at > 256 - HEAD || first[HEAD + next - at - 1] || line >= LINES) {
+	if (!firstSector(disk, first, name) || !moved(first)) {
 		return false;
 	}
 	// (Unless another is there to move BASIC and load it, by its name)
@@ -197,7 +206,7 @@ bool c64Moves(struct ArqDisk* disk) {
 		size++;
 	}
 	bool loaded = false;
-	if (size && starter(disk, other, itsFirst)) {
+	if (size && starter(disk, other, itsFirst, false)) {
 		for (unsigned n = HEAD; n + size + 2 <= sizeof(itsFirst) && !loaded; n++) {
 			loaded = itsFirst[n] == '"' && itsFirst[n + 1 + size] == '"' && !memcmp(itsFirst + n + 1, name, size);
 		}
@@ -219,7 +228,7 @@ unsigned c64LoaderHertz(struct ArqDisk* disk) {
 	return 0;
 }
 
-unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16]) {
+unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again) {
 	uint8_t first[256];
-	return starter(disk, name, first);
+	return starter(disk, name, first, again);
 }
