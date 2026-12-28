@@ -166,6 +166,13 @@ int main(void) {
 	check("in the directory's second sector", "START");
 	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "SHORT", 0x0801, 1), add(2, 0x82, "STACK", 0x0100, 2), add(3, 0x82, "LATER", 0x02A7, 1);
 	check("the first that starts itself", "STACK");
+	static const uint8_t load[] = { 0x0C, 0x08, 10, 0, 0x99, '"', 0x93, '"', 0, 0x20, 0x08, 20, 0, 0x93, '"', 'A', '"', 0 };
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "STACK", 0x0100, 2), add(2, 0x82, "LOADS", 0x0801, 3);
+	memcpy(sectorAt(17, 2) + 4, load, sizeof(load));
+	check("BASIC that loads the rest before it", "LOADS");
+	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "STACK", 0x0100, 2), add(2, 0x82, "PRINTS", 0x0801, 3);
+	memcpy(sectorAt(17, 2) + 4, load, 9);
+	check("but not BASIC that only clears the screen", "STACK");
 	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "LINE", 0x0801, 3), add(2, 0x82, "VECTORS", 0x032C, 3);
 	check("one over a vector", "VECTORS");
 	add(0, 0x82, "MAIN", 0x7000, 81), add(1, 0x82, "BUFFER", 0x0334, 1), add(2, 0x82, "LINE", 0x0801, 3), add(3, 0x82, "ZERO", 0x00FF, 1);

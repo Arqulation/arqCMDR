@@ -98,15 +98,31 @@ static unsigned sysTo(const uint8_t first[256]) {
 	return first[n] ? 0 : to;
 }
 
-// The program that starts the rest of a disk whose first doesn't: one that starts itself, else the shortest that loads where BASIC is.
-// Gives its name and its first sector
+// Whether BASIC's program has a LOAD in one of the lines of its first sector
+static bool loadsMore(const uint8_t first[256]) {
+	enum { HEAD = 4, LINE = 4, LOAD = 0x93 };
+	bool quoted = false;
+	for (unsigned n = HEAD; n + LINE < 256 && first[n + 1];) {  // (a line that says there's none after it is the end)
+		for (n += LINE, quoted = false; n < 256 && first[n]; n++) {
+			quoted ^= first[n] == '"';
+			if (first[n] == LOAD && !quoted) {
+				return true;
+			}
+		}
+		n++;
+	}
+	return false;
+}
+
+// The program that starts the rest of a disk whose first doesn't: the shortest that loads where BASIC is, unless it loads nothing more
+// and there's one that starts itself. Gives its name and its first sector
 static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256]) {
 	enum { DIRECTORY = 18, SECTORS = 19, MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
 	uint8_t list[256], first[256];
-	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0;
-	bool itself = false;
-	for (unsigned at = 1, n = 0; n < SECTORS && at < SECTORS && !itself && sector(disk, DIRECTORY, at, list); n++) {
-		for (unsigned e = 0; e < 256 && files < MOST && !itself; e += 32) {
+	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0, itselfLength = 0;
+	uint8_t itself[16], itselfFirst[256];
+	for (unsigned at = 1, n = 0; n < SECTORS && at < SECTORS && sector(disk, DIRECTORY, at, list); n++) {
+		for (unsigned e = 0; e < 256 && files < MOST; e += 32) {
 			const uint8_t* const entry = list + e;
 			unsigned const blocks = entry[30] | entry[31] << 8;
 			// (Whole programs; whether one is locked is no matter)
@@ -117,35 +133,38 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 			if (entry[3] > 35 || !sector(disk, entry[3], entry[4], first)) {
 				continue;
 			}
-			unsigned const start = first[2] | first[3] << 8, end = programEnd(first, blocks);
-			if (!n && !e) {
-				loaded = start, loadedEnd = end;  // (the first, which is in memory by now)
-			} else {
-				itself = startsItself(first, blocks);
-			}
-			// (One that only goes to what isn't there yet is for a player who has loaded that by hand)
-			unsigned const to = sysTo(first);
-			bool const there = !to || (to >= start && to < end) || (to >= loaded && to < loadedEnd) || (to >= 0xA000 && to < 0xC000) || to >= 0xE000;
-			if (!itself && (start != BASIC || blocks >= least || !there)) {
-				continue;
-			}
 			// (A quote would end the name where it's typed)
 			unsigned size = 0;
 			while (size < 16 && entry[5 + size] != 0xA0 && entry[5 + size] != '"' && entry[5 + size] != '\r') {
 				size++;
 			}
-			if (size && (size == 16 || entry[5 + size] == 0xA0)) {
+			bool const typed = size && (size == 16 || entry[5 + size] == 0xA0);
+			unsigned const start = first[2] | first[3] << 8, end = programEnd(first, blocks);
+			if (!n && !e) {
+				loaded = start, loadedEnd = end;  // (the first, which is in memory by now)
+			} else if (typed && !itselfLength && startsItself(first, blocks)) {
+				memcpy(itself, entry + 5, size);
+				memcpy(itselfFirst, first, sizeof(first));
+				itselfLength = size;
+			}
+			// (One that only goes to what isn't there yet is for a player who has loaded that by hand)
+			unsigned const to = sysTo(first);
+			bool const there = !to || (to >= start && to < end) || (to >= loaded && to < loadedEnd) || (to >= 0xA000 && to < 0xC000) || to >= 0xE000;
+			if (typed && start == BASIC && blocks < least && there) {
 				memcpy(name, entry + 5, size);
 				memcpy(itsFirst, first, sizeof(first));
 				length = size, least = blocks;
-			} else {
-				itself = false;
 			}
 		}
 		if (list[0] != DIRECTORY) {
 			break;
 		}
 		at = list[1];
+	}
+	if (itselfLength && !(length && loadsMore(itsFirst))) {
+		memcpy(name, itself, itselfLength);
+		memcpy(itsFirst, itselfFirst, sizeof(itselfFirst));
+		length = itselfLength;
 	}
 	return length;
 }
