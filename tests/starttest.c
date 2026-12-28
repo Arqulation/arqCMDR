@@ -63,6 +63,20 @@ static void checkAll(const char* what, const char* wanted, bool again) {
 
 static void check(const char* what, const char* wanted) { checkAll(what, wanted, false); }
 
+// Whether a set of disks would start from this one
+static void starts(const char* what, bool wanted) {
+	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
+	checks++;
+	if (c64Starts(disk) != wanted) {
+		failures++;
+		printf("%s\n", what);
+	}
+	if (disk) {
+		arqDiskClose(disk);
+	}
+	memset(image, 0, SIZE);
+}
+
 // A disk whose first program begins with a sector of this CRC (or one off it): its last four bytes are made to fit
 static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
 	add(0, 0x82, "MAIN", 0x02ED, 1);
@@ -100,6 +114,10 @@ static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
 	if (disk && c64LoaderLaterCias(disk) != ((crc ^ off) == 0xB998E73C)) {
 		failures++;
 		printf("a loader of CRC %08X: which CIAs\n", crc ^ off);
+	}
+	if (disk && c64NamesDrive(disk) != ((crc ^ off) == 0xC2EAFE22)) {
+		failures++;
+		printf("a loader of CRC %08X: whether the drive is named\n", crc ^ off);
 	}
 	if (hertz != wanted) {
 		failures++;
@@ -159,6 +177,13 @@ int main(void) {
 	loader(0x6761A41E, 1, 0);
 	loader(0xB998E73C, 0, 0);
 	loader(0xB998E73C, 1, 0);
+	loader(0xC2EAFE22, 0, 0);
+	loader(0xC2EAFE22, 1, 0);
+	starts("nothing to start on an empty disk", false);
+	add(0, 0x81, "TEXT", 0x0801, 1), add(1, 0x02, "OPEN", 0x0801, 1), add(2, 0x83, "OTHER", 0x0801, 1);
+	starts("nor on one without programs", false);
+	add(0, 0x81, "TEXT", 0x0801, 1), add(3, 0xC2, "MAIN", 0x7000, 81);
+	starts("but on one with a program", true);
 	check("an empty disk", "");
 	add(0, 0x82, "MAIN", 0x7000, 81);
 	check("no BASIC", "");

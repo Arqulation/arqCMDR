@@ -741,7 +741,8 @@ static bool openDisks(const struct retro_game_info* game) {
 		.changesMost = arqDiskChangesMost, .changesSave = arqDiskChangesSave, .changesLoad = arqDiskChangesLoad };
 	size_t size = 0;
 	uint8_t* const blank = blankDisk(&size);
-	struct DisksGame const how = { .extensions = DISKS, .cylinders = 84, .heads = 1, .insert = insertDisk, .blank = blank, .blankSize = size, .kind = &commodore };
+	struct DisksGame const how = { .extensions = DISKS, .cylinders = 84, .heads = 1, .insert = insertDisk, .blank = blank, .blankSize = size, .kind = &commodore,
+		.starts = c64Starts };
 	bool const good = blank && disksOpen(environ_cb, logger, game, &how);
 	free(blank);
 	return good;

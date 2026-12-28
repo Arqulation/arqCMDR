@@ -688,7 +688,12 @@ static void startDisk(struct C64* o) {
 	} else if (m->started == TYPING || (m->started == LOADED && !basicProgram(o))) {
 		length = c64Starter(o->drive.disk, name, m->again);
 	}
-	if (m->started == FRESH) {
+	if (m->started == FRESH && c64NamesDrive(o->drive.disk)) {
+		// (More than ten characters, so in two parts)
+		c64Type(o, m->typed ? "1\r" : "L\xCF\"0:*\",8,");
+		m->started = m->typed ? LOADED : FRESH;
+		m->typed = !m->typed;
+	} else if (m->started == FRESH) {
 		c64Type(o, c64Moves(o->drive.disk) ? "L\xCF\"*\",8\r" : "L\xCF\"*\",8,1\r");  // (LOAD is short for itself, as it can be typed)
 		m->started = LOADED;
 	} else if (length) {

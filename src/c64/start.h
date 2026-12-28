@@ -14,12 +14,18 @@
 // again: for one whose first program has run and loaded nothing.
 unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again);
 
+// Whether there's a program on the disk at all, among its first files
+bool c64Starts(struct ArqDisk* disk);
+
 // Whether the disk's first program is BASIC's but was saved where another computer has BASIC (or the same one, moved): then LOAD has to put it
 // where BASIC is here, not where it was
 bool c64Moves(struct ArqDisk* disk);
 
 // 50 or 60 where the loader the disk starts with is known to work on that C64 only, else 0
 unsigned c64LoaderHertz(struct ArqDisk* disk);
+
+// Whether the disk's first program has to be loaded with the drive's number in its name, as 0:*
+bool c64NamesDrive(struct ArqDisk* disk);
 
 // Whether that loader only works with the CIAs of later C64s, the 6526A
 bool c64LoaderLaterCias(struct ArqDisk* disk);

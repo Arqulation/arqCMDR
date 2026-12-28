@@ -194,6 +194,21 @@ static bool firstSector(struct ArqDisk* disk, uint8_t first[256], uint8_t name[1
 	return list[3] <= 35 && sector(disk, list[3], list[4], first);
 }
 
+bool c64Starts(struct ArqDisk* disk) {
+	enum { DIRECTORY = 18, TRACKS = 35, CLOSED = 0x80, PROGRAM = 2 };
+	uint8_t list[256], first[256];
+	if (!disk || !sector(disk, DIRECTORY, 1, list)) {
+		return false;
+	}
+	for (unsigned e = 0; e < 256; e += 32) {
+		const uint8_t* const entry = list + e;
+		if ((entry[2] & 0x87) == (CLOSED | PROGRAM) && entry[3] && entry[3] <= TRACKS && sector(disk, entry[3], entry[4], first)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool c64Moves(struct ArqDisk* disk) {
 	enum { HEAD = 4 };
 	uint8_t first[256], name[16], other[16], itsFirst[256];
@@ -224,6 +239,12 @@ bool c64LoaderLaterCias(struct ArqDisk* disk) {
 	// It waits for timer B in a loop of 9 cycles while the timer takes 126, so it always looks at the same moment of it: with the older
 	// chip that's where the timer's flag gets lost, every time
 	return firstCrc(disk) == 0xB998E73C;
+}
+
+bool c64NamesDrive(struct ArqDisk* disk) {
+	// It runs code in the drive from the buffer where the directory's first sector goes. Without the number, DOS has looked for a second
+	// drive by then, and keeps that buffer for its map
+	return firstCrc(disk) == 0xC2EAFE22;
 }
 
 unsigned c64LoaderHertz(struct ArqDisk* disk) {
