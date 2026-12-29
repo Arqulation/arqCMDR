@@ -683,6 +683,7 @@ static void startDisk(struct C64* o) {
 	char line[36] = "NEW\rLOAD\"";  // (NEW, as LOAD left BASIC too little memory if the first went high up)
 	enum { NAME = 9 };
 	unsigned length = 0;
+	bool away = false;
 	unsigned const at = m->started == LOADED ? c64StartsAt(o->drive.disk) : 0;
 	if (at) {
 		char start[12];
@@ -696,12 +697,12 @@ static void startDisk(struct C64* o) {
 			return;
 		}
 		m->again = 1;
-		length = c64Starter(o->drive.disk, name, true);
+		length = c64Starter(o->drive.disk, name, true, &away);
 		if (!length) {
 			return;
 		}
 	} else if (m->started == TYPING || (m->started == LOADED && !basicProgram(o))) {
-		length = c64Starter(o->drive.disk, name, m->again);
+		length = c64Starter(o->drive.disk, name, m->again, &away);
 	}
 	if (m->started == FRESH && c64NamesDrive(o->drive.disk)) {
 		// (More than ten characters, so in two parts)
@@ -713,7 +714,7 @@ static void startDisk(struct C64* o) {
 		m->started = LOADED;
 	} else if (length) {
 		memcpy(line + NAME, name, length);
-		memcpy(line + NAME + length, "\",8,1\r", 7);
+		strcpy(line + NAME + length, away ? "\",8\r" : "\",8,1\r");
 		unsigned const all = (unsigned) strlen(line);
 		m->typed = m->started == TYPING ? m->typed : 0;
 		c64Type(o, line + (m->typed < all ? m->typed : all));

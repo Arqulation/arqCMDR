@@ -46,10 +46,12 @@ static void sys(unsigned place, const char* to) {
 	memcpy(first + 9, to, strlen(to) + 1);
 }
 
+static bool elsewhere;  // whether what was found last was saved from another place
+
 static void checkAll(const char* what, const char* wanted, bool again) {
 	uint8_t name[16];
 	struct ArqDisk* const disk = arqDiskOpenCommodore(image, SIZE);
-	unsigned const length = disk ? c64Starter(disk, name, again) : 99;
+	unsigned const length = disk ? c64Starter(disk, name, again, &elsewhere) : 99;
 	checks++;
 	if (length != strlen(wanted) || (length <= 16 && memcmp(name, wanted, length))) {
 		failures++;
@@ -115,7 +117,7 @@ static void loader(uint32_t crc, uint32_t off, unsigned wanted) {
 		failures++;
 		printf("a loader of CRC %08X: which CIAs\n", crc ^ off);
 	}
-	if (disk && c64StartsAt(disk) != ((crc ^ off) == 0xC5E06AC5 ? 0x812 : 0)) {
+	if (disk && c64StartsAt(disk) != ((crc ^ off) == 0xC5E06AC5 ? 0x812 : (crc ^ off) == 0x3BD64CE7 ? 0x7400 : 0)) {
 		failures++;
 		printf("a loader of CRC %08X: where it starts\n", crc ^ off);
 	}
@@ -184,6 +186,7 @@ int main(void) {
 	loader(0xC2EAFE22, 0, 0);
 	loader(0xC5E06AC5, 0, 0);
 	loader(0xC5E06AC5, 1, 0);
+	loader(0x3BD64CE7, 0, 0);
 	loader(0xC2EAFE22, 1, 0);
 	starts("nothing to start on an empty disk", false);
 	add(0, 0x81, "TEXT", 0x0801, 1), add(1, 0x02, "OPEN", 0x0801, 1), add(2, 0x83, "OTHER", 0x0801, 1);
@@ -236,6 +239,20 @@ int main(void) {
 	add(0, 0x82, "MAIN", 0x7000, 5), add(1, 0x82, "START", 0x0801, 1), add(2, 0x82, "ALL", 0x0801, 8);
 	sys(1, "2061");
 	check("a SYS to itself", "START");
+	static const uint8_t vic[] = { 0x0D, 0x10, 10, 0, 0x97, ' ', '1', ',', '2', 0, 0, 0, 0 };
+	add(0, 0x82, "MAIN", 0x2500, 178), add(1, 0x82, "AWAY", 0x1001, 1), add(2, 0x82, "CODE", 0x0428, 1);
+	memcpy(sectorAt(17, 1) + 4, vic, sizeof(vic)), sectorAt(17, 1)[4] = 0x0B;
+	check("BASIC saved from another place", "AWAY");
+	checks++, failures += !elsewhere;
+	add(0, 0x82, "MAIN", 0x2500, 178), add(1, 0x82, "AWAY", 0x1001, 1), add(2, 0x82, "HERE", 0x0801, 9);
+	memcpy(sectorAt(17, 1) + 4, vic, sizeof(vic)), sectorAt(17, 1)[4] = 0x0B;
+	check("but not where some is at its place", "HERE");
+	checks++, failures += elsewhere;
+	add(0, 0x82, "MAIN", 0x2500, 178), add(1, 0x82, "AWAY", 0x1001, 1), add(2, 0x82, "STACK", 0x0100, 2);
+	memcpy(sectorAt(17, 1) + 4, vic, sizeof(vic)), sectorAt(17, 1)[4] = 0x0B;
+	check("nor where one starts itself", "STACK");
+	add(0, 0x82, "AWAY", 0x1001, 1), memcpy(sectorAt(17, 0) + 4, vic, sizeof(vic)), sectorAt(17, 0)[4] = 0x0B;
+	check("nor the first itself", "");
 	printf("%u checks, %u failures\n", checks, failures);
 	return failures != 0;
 }

@@ -127,13 +127,14 @@ static bool moved(const uint8_t first[256]) {
 }
 
 // The program that starts the rest of a disk whose first doesn't: the shortest that loads where BASIC is, unless it loads nothing more
-// and there's one that starts itself. Gives its name and its first sector. After the first has run and done nothing (again), it's another
-// of BASIC's that loads more.
-static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256], bool again) {
+// and there's one that starts itself. Where there's neither, it's the shortest of BASIC's that was saved from another place (*away). Gives its
+// name and its first sector. After the first has run and done nothing (again), it's another of BASIC's that loads more.
+static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256], bool again, bool* away) {
 	enum { DIRECTORY = 18, SECTORS = 19, MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
 	uint8_t list[256], first[256];
-	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0, itselfLength = 0;
-	uint8_t itself[16], itselfFirst[256];
+	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0, itselfLength = 0, awayLength = 0, awayLeast = 0x10000;
+	uint8_t itself[16], itselfFirst[256], awayName[16], awayFirst[256];
+	*away = false;
 	for (unsigned at = 1, n = 0; n < SECTORS && at < SECTORS && sector(disk, DIRECTORY, at, list); n++) {
 		for (unsigned e = 0; e < 256 && files < MOST; e += 32) {
 			const uint8_t* const entry = list + e;
@@ -169,6 +170,13 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 				memcpy(itsFirst, first, sizeof(first));
 				length = size, least = blocks;
 			}
+			// (Its SYS is for where BASIC is, which is where it goes)
+			bool const inside = !to || (to >= BASIC && to < BASIC + end - start);
+			if (typed && (n || e) && blocks < awayLeast && inside && !tried && moved(first)) {
+				memcpy(awayName, entry + 5, size);
+				memcpy(awayFirst, first, sizeof(first));
+				awayLength = size, awayLeast = blocks;
+			}
 		}
 		if (list[0] != DIRECTORY) {
 			break;
@@ -179,6 +187,11 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 		memcpy(name, itself, itselfLength);
 		memcpy(itsFirst, itselfFirst, sizeof(itselfFirst));
 		length = itselfLength;
+	}
+	if (!length && awayLength) {
+		memcpy(name, awayName, awayLength);
+		memcpy(itsFirst, awayFirst, sizeof(awayFirst));
+		length = awayLength, *away = true;
 	}
 	return length;
 }
@@ -220,8 +233,8 @@ bool c64Moves(struct ArqDisk* disk) {
 	while (size < sizeof(name) && name[size] != 0xA0) {
 		size++;
 	}
-	bool loaded = false;
-	if (size && starter(disk, other, itsFirst, false)) {
+	bool loaded = false, away = false;
+	if (size && starter(disk, other, itsFirst, false, &away) && !away) {
 		for (unsigned n = HEAD; n + size + 2 <= sizeof(itsFirst) && !loaded; n++) {
 			loaded = itsFirst[n] == '"' && itsFirst[n + 1 + size] == '"' && !memcmp(itsFirst + n + 1, name, size);
 		}
@@ -242,8 +255,11 @@ bool c64LoaderLaterCias(struct ArqDisk* disk) {
 }
 
 unsigned c64StartsAt(struct ArqDisk* disk) {
-	// It's where BASIC's programs are, but its first line is empty: the code after it is what starts it
-	return firstCrc(disk) == 0xC5E06AC5 ? 0x812 : 0;
+	switch (firstCrc(disk)) {
+	case 0xC5E06AC5: return 0x0812;  // (it's where BASIC's programs are, but its first line is empty: the code after it is what starts it)
+	case 0x3BD64CE7: return 0x7400;  // (the only file on its disk, pictures and code: that's what calls all the rest)
+	default: return 0;
+	}
 }
 
 bool c64NamesDrive(struct ArqDisk* disk) {
@@ -262,7 +278,7 @@ unsigned c64LoaderHertz(struct ArqDisk* disk) {
 	return 0;
 }
 
-unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again) {
+unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again, bool* away) {
 	uint8_t first[256];
-	return starter(disk, name, first, again);
+	return starter(disk, name, first, again, away);
 }

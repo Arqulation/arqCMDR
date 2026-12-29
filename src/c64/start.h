@@ -11,8 +11,8 @@
 
 // For a disk whose first program doesn't start by itself and isn't BASIC's: the smallest BASIC program on it, as one of a line or
 // two often starts the rest, or if that loads nothing, one that starts by itself. Gives how long its name is (0 without one), and the name as the directory has it.
-// again: for one whose first program has run and loaded nothing.
-unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again);
+// again: for one whose first program has run and loaded nothing. *away: whether it was saved where another computer has BASIC (c64Moves).
+unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again, bool* away);
 
 // Whether there's a program on the disk at all, among its first files
 bool c64Starts(struct ArqDisk* disk);
