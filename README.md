@@ -23,7 +23,10 @@ Each controller is a joystick: the D-pad or the left stick, with A to fire. The 
 that reads one all the time, and the mouse with Controller 1 on Mouse. If the stick does nothing in a game for joysticks,
 set Controller 1 to Joystick. "Left Stick as D-Pad" (Core Options > Input) turns the stick off for joysticks.
 
-Select opens the on-screen keyboard, and the other buttons press keys that the options choose.
+Select opens the on-screen keyboard, and the other buttons press keys that the options choose. While it's open, each stick
+moves over its half of the keyboard and L2 and R2 type; the D-pad and A do too. Y holds a key down, X is DEL and Start is
+RETURN. On a touch screen, touch the keys. For a controller without sticks, set "Two-Thumb Typing" (Core Options > Input) to
+Buttons.
 
 ## Building
 

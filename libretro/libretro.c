@@ -94,8 +94,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"a game doesn't answer, try the other.",
 		NULL, "input", { { "auto", "Auto" }, { "1", "Port 1" }, { "2", "Port 2" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_osk", "On-Screen Keyboard", NULL,
-		"Select opens a keyboard over the picture. A presses a key, Y holds one down until it's pressed again.",
+		"Select opens a keyboard over the picture. Each stick moves over its half, and L2 and R2 type; the D-pad and A do too. "
+		"Y holds a key down, X deletes and Start is Return. On a touch screen, touch the keys.",
 		NULL, "input", SWITCH_VALUES, "enabled" },
+	{ "arq_cmdr_osk_thumbs", "Two-Thumb Typing", NULL,
+		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
+		"left half and A, B, X and Y over the right, and L and R type.",
+		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
 	KEY_OPTION("b", "B", "Space"),
 	KEY_OPTION("start", "Start", "F1"),
 	KEY_OPTION("x", "X", "Return"),
@@ -175,7 +180,7 @@ static const struct OskKey keyboardKeys[] = {
 	K("SHIFT", 5, 0, 5, RIGHT_SHIFT), K("SPACE", 5, 5, 14, SPACE), K("CRSR ~", 5, 19, 5, DOWN), K("CRSR }", 5, 24, 5, RIGHT),
 };
 #undef K
-static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys), "DEL", "RETURN" };
 
 // What a controller's left stick is
 enum StickJob { STICK_NOTHING, STICK_DPAD, STICK_PADDLE, STICK_MOUSE };
@@ -265,6 +270,7 @@ static void readOptions(void) {
 	plugged = optionIs(environ_cb, "arq_cmdr_controller", "joystick") ? PLUG_JOYSTICK : optionIs(environ_cb, "arq_cmdr_controller", "paddles") ? PLUG_PADDLES :
 		optionIs(environ_cb, "arq_cmdr_controller", "mouse") ? PLUG_MOUSE : PLUG_AUTO;
 	oskWanted = !optionIs(environ_cb, "arq_cmdr_osk", "disabled");
+	oskPadThumbs(optionIs(environ_cb, "arq_cmdr_osk_thumbs", "buttons"));
 	stickWanted = !optionIs(environ_cb, "arq_cmdr_left_stick_dpad", "disabled");
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
@@ -448,14 +454,7 @@ static void readInput(void) {
 		}
 	}
 	if (oskHas()) {
-		const bool* const p = pads[0];
-		unsigned held = p[RETRO_DEVICE_ID_JOYPAD_SELECT] ? OSK_TOGGLE | OSK_HOLDING : 0u;
-		if (oskTakesPad()) {
-			held |= (p[RETRO_DEVICE_ID_JOYPAD_UP] ? OSK_UP : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_DOWN] ? OSK_DOWN : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_LEFT] ? OSK_LEFT : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_RIGHT] ? OSK_RIGHT : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_A] || p[RETRO_DEVICE_ID_JOYPAD_B] ? OSK_PRESS : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_Y] ? OSK_LATCH : 0u);
-		}
-		oskUpdate(held);
+		oskUpdate(oskButtons(input_state_cb, 0, pads[0][RETRO_DEVICE_ID_JOYPAD_SELECT]));
 		oskForEachDown(pressOsk);
 	}
 	if (oskTakesPad()) {
@@ -477,7 +476,10 @@ static void readInput(void) {
 		c64Key(&c64, (enum C64Key) key, keysDown[key]);
 	}
 	unsigned const at = firstPort < 0 ? c64StickPort(&c64) : (unsigned) firstPort;
-	readPots(pads, lines, at);
+	// (While the keyboard is open the stick types, and a paddle or a mouse stays where it was)
+	if (!oskTakesPad()) {
+		readPots(pads, lines, at);
+	}
 	c64Pads(&c64, lines[at], lines[!at]);
 }
 
@@ -735,6 +737,11 @@ static uint8_t* blankDisk(size_t* size) {
 	return disk;
 }
 
+static unsigned startsDisk(struct ArqDisk* disk, const char* name) {
+	(void) name;
+	return c64Starts(disk);
+}
+
 // The game's disks: a file, an archive's or a playlist's
 static bool openDisks(const struct retro_game_info* game) {
 	static struct DisksKind const commodore = { .open = openDisk, .close = arqDiskClose, .changed = arqDiskChanged, .changesSize = arqDiskChangesSize,
@@ -742,7 +749,7 @@ static bool openDisks(const struct retro_game_info* game) {
 	size_t size = 0;
 	uint8_t* const blank = blankDisk(&size);
 	struct DisksGame const how = { .extensions = DISKS, .cylinders = 84, .heads = 1, .insert = insertDisk, .blank = blank, .blankSize = size, .kind = &commodore,
-		.starts = c64Starts };
+		.starts = startsDisk };
 	bool const good = blank && disksOpen(environ_cb, logger, game, &how);
 	free(blank);
 	return good;
