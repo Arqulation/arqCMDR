@@ -161,7 +161,7 @@ static void ciaPlan(struct C64Machine* m, unsigned n) {
 // The cassette's next change of level is planned, or put off while it stands still
 static void tapePlan(struct C64* o) {
 	struct C64Machine* const m = &o->m;
-	bool const moves = c64TapeRuns(o);
+	bool const moves = o->tape && m->play && motorRuns(m);
 	if (moves && !m->tapeMoves) {
 		m->tapeDue = m->clock + m->tapeLeft + 1;
 	} else if (!moves && m->tapeMoves) {
@@ -175,11 +175,20 @@ static void tapePlan(struct C64* o) {
 
 static void tapeEdge(struct C64* o) {
 	struct C64Machine* const m = &o->m;
+	enum { BLANK = 10 * 985248 };
+	if (m->tapeOver) {
+		m->play = 0;
+		tapePlan(o);
+		map(o);
+		return;
+	}
 	uint32_t clocks = 0;
 	uint8_t level = 0;
 	if (arqTapeNext(o->tape, &m->tape, false, &clocks, &level) != ARQ_TAPE_PULSE) {
+		// What's left of the tape is blank, and at its end the deck lets its keys up. Some games ask for STOP to be pressed and wait for
+		// that, and take it for a copy when it comes in the first 5 seconds or not in 20
 		m->tapeOver = 1;
-		tapePlan(o);
+		m->tapeDue += BLANK;
 		return;
 	}
 	if (m->tapeLevel && !level) {
@@ -544,6 +553,8 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 #define M6502_WR(o, a, v) cpuWrite(o, a, v)
 #define M6502_CMOS 0
 #define M6502_NMI_HELD 1
+// A tape loader of the 1980s counts on the lowest bit, which most C64s give it (measured: testprogs' CPU/ane)
+#define M6502_ANE 0xEF
 #include "m6502.inc"
 
 // --- The machine
@@ -762,7 +773,7 @@ void c64Frame(struct C64* o) {
 	if (o->drive.rom) {
 		serialLines(o, false);
 	}
-	if (o->tape && !m->play) {
+	if (o->tape && !m->play && !m->tapeOver) {
 		pressPlay(o);
 	}
 	if (o->autostart) {
