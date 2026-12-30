@@ -158,10 +158,13 @@ static void ciaPlan(struct C64Machine* m, unsigned n) {
 	m->ciaDue[n] = m->ciaAt[n] + (next < C64_NEVER ? next : C64_NEVER);
 }
 
+// (Past the end of what's on it too)
+static bool tapeMoves(const struct C64* o) { return o->tape && o->m.play && motorRuns(&o->m); }
+
 // The cassette's next change of level is planned, or put off while it stands still
 static void tapePlan(struct C64* o) {
 	struct C64Machine* const m = &o->m;
-	bool const moves = o->tape && m->play && motorRuns(m);
+	bool const moves = tapeMoves(o);
 	if (moves && !m->tapeMoves) {
 		m->tapeDue = m->clock + m->tapeLeft + 1;
 	} else if (!moves && m->tapeMoves) {
@@ -874,7 +877,7 @@ void c64Loaded(struct C64* o) {
 	if (o->tape) {
 		arqTapeLoaded(o->tape, &m->tape);
 	}
-	m->tapeMoves = c64TapeRuns(o);
+	m->tapeMoves = tapeMoves(o);
 	if (!m->tapeMoves) {
 		m->tapeDue = UINT64_MAX;
 	} else if (m->tapeDue + 1000 < m->clock) {
