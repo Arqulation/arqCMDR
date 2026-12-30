@@ -21,7 +21,7 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] The C64GS by itself, and the Max Machine's cartridges at 60 Hz (they use nothing else a C64 doesn't have)
 - [x] Paddles, the 1351 mouse and a joystick's second button
 - [ ] The light guns and pens
-- [ ] Speed on the slowest handheld; other modes only if it needs them
+- [x] Speed on the slowest handheld (an RK3566, one core): 2.2 to 3.3 times full speed in four disk games, their loading included. No other modes needed
 - [x] Cheats, and .t64 archives
 
 ## 2. The 1541 and disks
@@ -31,7 +31,8 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] .nib, .g64 and .d64, never written to: changes are kept beside the saves, and there's a blank disk to save on
 - [x] Noise where nothing was written, which protections look for, also where a .nib heard something else the second time round
 - [ ] Every game on disk starts
-- [ ] Speed on the slowest handheld while a disk loads (the drive's waiting costs next to nothing)
+- [x] Speed on the slowest handheld while a disk loads: 3.2 times full speed (the drive's waiting costs next to nothing)
+- [x] Repairs for exact dumps known to have lost something a protection checks, matched by a track's CRC, never by name
 - [ ] A fast start for the games that still load correctly with it
 
 ## 3. VIC-20
