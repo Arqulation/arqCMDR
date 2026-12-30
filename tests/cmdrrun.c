@@ -21,6 +21,10 @@
 //   -u HEX      what's in memory here in place of the screen's text
 //   -x HEX      each time the CPU gets here: when, and the last of the program's own instructions before, loops left out
 //   -y FILE     all its memory at the end, as it is
+//   -W HEX      each time the byte here changes: when, and the instruction
+//   -T N:FILE   another tape from frame N on: a side turned over
+//   -P N:HEX:HEX  put a byte here at frame N (up to 16 of these)
+//   -Q N        stop once the tape has for N frames
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
 #include "t64.h"
@@ -199,7 +203,10 @@ int main(int argc, char** argv) {
 	unsigned quiet = 0, still = 0;  // stops once the tape has, for this many frames
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
-	int watch = -1;
+	int watch = -1, change = -1;
+	unsigned turnAt = 0, pokeCount = 0;
+	struct { unsigned frame, at, byte; } pokes[16];
+	char turned[1024] = "";
 	bool ends = false, stops = false, folds = false, notched = true;
 	int video = C64_PAL, sidModel = SID_6581;
 	bool laterCias = false;  // -L 1: a later C64's
@@ -230,7 +237,14 @@ int main(int argc, char** argv) {
 		case 'z': freezeAt = (unsigned) atoi(v); break;
 		case 'g': with = v; break;
 		case 'i': disk = v; break;
-		case 'q': quiet = (unsigned) atoi(v); break;
+		case 'W': change = (int) (strtoul(v, NULL, 16) & 0xFFFF); break;
+		case 'T': sscanf(v, "%u:%1023[^\n]", &turnAt, turned); break;
+		case 'P':
+			if (pokeCount < 16 && sscanf(v, "%u:%x:%x", &pokes[pokeCount].frame, &pokes[pokeCount].at, &pokes[pokeCount].byte) == 3) {
+				pokeCount++;
+			}
+			break;
+		case 'Q': quiet = (unsigned) atoi(v); break;
 		case 'a': sscanf(v, "%u:%x", &potAt, &pot); break;
 		case 'u': screenAt = (int) strtoul(v, NULL, 16); break;
 		case 'v': video = atoi(v) & 3; break;
@@ -330,6 +344,21 @@ int main(int argc, char** argv) {
 		for (unsigned i = 0; i < 2; i++) {
 			c64Pots(o, i, potAt && n >= potAt ? (uint8_t) (pot >> 8) : 0xFF, potAt && n >= potAt ? (uint8_t) pot : 0xFF);
 		}
+		for (unsigned i = 0; i < pokeCount; i++) {
+			if (n == pokes[i].frame) {
+				o->m.ram[pokes[i].at & 0xFFFF] = (uint8_t) pokes[i].byte;
+			}
+		}
+		if (turnAt && n == turnAt) {
+			size_t length = 0;
+			uint8_t* const side = load(turned, &length);
+			tape = side ? arqTapeOpen(side, length) : NULL;
+			if (!tape) {
+				fprintf(stderr, "can't use %s\n", turned);
+				return 1;
+			}
+			c64Tape(o, tape);
+		}
 		if (keyAt && n >= keyAt && n <= keyAt + 10) {
 			c64Key(o, (enum C64Key) key, n < keyAt + 10);
 		}
@@ -351,6 +380,14 @@ int main(int argc, char** argv) {
 		}
 		if (stops && n % 25 == 1) {
 			*kept = o->m;
+		}
+		while (change >= 0 && !o->m.vic.frame) {
+			uint8_t const was = o->m.ram[change];
+			unsigned const pc = o->m.cpu.pc;
+			c64Step(o);
+			if (o->m.ram[change] != was) {
+				printf("frame %u: %04X %02X to %02X by %04X\n", n, (unsigned) change, was, o->m.ram[change], pc);
+			}
 		}
 		while (watch >= 0 && !o->m.vic.frame) {
 			watched(o, (unsigned) watch, n);
