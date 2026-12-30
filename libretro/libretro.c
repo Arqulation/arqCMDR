@@ -163,21 +163,21 @@ static int firstPort = -1;  // where controller 1 is, from 0; -1 for where the g
 // The keyboard on the screen, laid out as the C64's own, with the function keys along the top
 #define K(label, row, x, width, key) { label, row, x, width, 0, C64_KEY_##key }
 static const struct OskKey keyboardKeys[] = {
-	K("F1", 0, 0, 3, F1), K("F3", 0, 3, 3, F3), K("F5", 0, 6, 3, F5), K("F7", 0, 9, 3, F7), K("STOP", 0, 13, 4, STOP),
-	K("REST", 0, 17, 4, RESTORE), K("HOME", 0, 21, 4, HOME), K("DEL", 0, 25, 4, DELETE),
-	K("{", 1, 0, 2, LEFT_ARROW), K("1", 1, 2, 2, 1), K("2", 1, 4, 2, 2), K("3", 1, 6, 2, 3), K("4", 1, 8, 2, 4), K("5", 1, 10, 2, 5),
-	K("6", 1, 12, 2, 6), K("7", 1, 14, 2, 7), K("8", 1, 16, 2, 8), K("9", 1, 18, 2, 9), K("0", 1, 20, 2, 0), K("+", 1, 22, 2, PLUS),
+	K("F1\nF2", 0, 0, 3, F1), K("F3\nF4", 0, 3, 3, F3), K("F5\nF6", 0, 6, 3, F5), K("F7\nF8", 0, 9, 3, F7), K("STOP\nRUN", 0, 13, 4, STOP),
+	K("REST", 0, 17, 4, RESTORE), K("HOME\nCLR", 0, 21, 4, HOME), K("DEL\nINST", 0, 25, 4, DELETE),
+	K("{", 1, 0, 2, LEFT_ARROW), K("1\n!", 1, 2, 2, 1), K("2\n\"", 1, 4, 2, 2), K("3\n#", 1, 6, 2, 3), K("4\n$", 1, 8, 2, 4), K("5\n%", 1, 10, 2, 5),
+	K("6\n&", 1, 12, 2, 6), K("7\n'", 1, 14, 2, 7), K("8\n(", 1, 16, 2, 8), K("9\n)", 1, 18, 2, 9), K("0", 1, 20, 2, 0), K("+", 1, 22, 2, PLUS),
 	K("-", 1, 24, 2, MINUS), K("GBP", 1, 26, 3, POUND),
 	K("CTRL", 2, 0, 3, CONTROL), K("Q", 2, 3, 2, Q), K("W", 2, 5, 2, W), K("E", 2, 7, 2, E), K("R", 2, 9, 2, R), K("T", 2, 11, 2, T),
 	K("Y", 2, 13, 2, Y), K("U", 2, 15, 2, U), K("I", 2, 17, 2, I), K("O", 2, 19, 2, O), K("P", 2, 21, 2, P), K("@", 2, 23, 2, AT),
-	K("*", 2, 25, 2, ASTERISK), K("^", 2, 27, 2, UP_ARROW),
-	K("SHIFT", 3, 0, 4, LEFT_SHIFT), K("A", 3, 4, 2, A), K("S", 3, 6, 2, S), K("D", 3, 8, 2, D), K("F", 3, 10, 2, F), K("G", 3, 12, 2, G),
-	K("H", 3, 14, 2, H), K("J", 3, 16, 2, J), K("K", 3, 18, 2, K), K("L", 3, 20, 2, L), K(":", 3, 22, 2, COLON), K(";", 3, 24, 2, SEMICOLON),
+	K("*", 2, 25, 2, ASTERISK), K("^\nPI", 2, 27, 2, UP_ARROW),
+	K("SHIFT\n\1", 3, 0, 4, LEFT_SHIFT), K("A", 3, 4, 2, A), K("S", 3, 6, 2, S), K("D", 3, 8, 2, D), K("F", 3, 10, 2, F), K("G", 3, 12, 2, G),
+	K("H", 3, 14, 2, H), K("J", 3, 16, 2, J), K("K", 3, 18, 2, K), K("L", 3, 20, 2, L), K(":\n[", 3, 22, 2, COLON), K(";\n]", 3, 24, 2, SEMICOLON),
 	K("=", 3, 26, 2, EQUALS),
 	K("C=", 4, 0, 3, COMMODORE), K("Z", 4, 3, 2, Z), K("X", 4, 5, 2, X), K("C", 4, 7, 2, C), K("V", 4, 9, 2, V), K("B", 4, 11, 2, B),
-	K("N", 4, 13, 2, N), K("M", 4, 15, 2, M), K(",", 4, 17, 2, COMMA), K(".", 4, 19, 2, PERIOD), K("/", 4, 21, 2, SLASH),
+	K("N", 4, 13, 2, N), K("M", 4, 15, 2, M), K(",\n<", 4, 17, 2, COMMA), K(".\n>", 4, 19, 2, PERIOD), K("/\n?", 4, 21, 2, SLASH),
 	K("RETURN", 4, 23, 6, RETURN),
-	K("SHIFT", 5, 0, 5, RIGHT_SHIFT), K("SPACE", 5, 5, 14, SPACE), K("CRSR ~", 5, 19, 5, DOWN), K("CRSR }", 5, 24, 5, RIGHT),
+	K("SHIFT\n\1", 5, 0, 5, RIGHT_SHIFT), K("SPACE", 5, 5, 14, SPACE), K("CRSR ~\nCRSR ^", 5, 19, 5, DOWN), K("CRSR }\nCRSR {", 5, 24, 5, RIGHT),
 };
 #undef K
 static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys), "DEL", "RETURN" };
