@@ -148,6 +148,11 @@ void driveFlush(struct Drive* d) {
 	}
 	s->outBits = 0;
 	memset(s->out, 0, sizeof(s->out));
+	// The chips are left behind for as long as nothing comes of it. A state has them at the same time as the rest
+	if (d->rom) {
+		viaSync(d);
+		viaPlan(d);
+	}
 }
 
 // A byte is whole: the 6502's overflow flag is set through its SO pin while CA2 lets that through, and CA1 falls

@@ -25,6 +25,10 @@
 //   -T N:FILE   another tape from frame N on: a side turned over
 //   -P N:HEX:HEX  put a byte here at frame N (up to 16 of these)
 //   -Q N        stop once the tape has for N frames
+//   -E          the addresses in the system ROMs that the program itself jumps to, for docs/ROMSPEC.md: not what's there
+//   -L          a trace of the program's own instructions for the whole run, each run of the same address once
+//   -H          with -L: our own ROMs' part left out too
+//   -S          each change of the serial bus's lines, for docs/ROMSPEC.md: who pulls which low, and how long after the last
 //   -d N:COUNT  a trace of COUNT instructions from frame N on
 #include "c64.h"
 #include "t64.h"
@@ -61,6 +65,100 @@ static uint8_t* rom(const char* folder, const char* name, size_t size) {
 		return NULL;
 	}
 	return data;
+}
+
+// Our own ROMs come with a list of symbols, an address and a name a line
+static void symbols(const char* folder, struct C64Roms* roms) {
+	char path[1024], line[128], name[100];
+	snprintf(path, sizeof(path), "%s/symbols.txt", folder);
+	FILE* const f = fopen(path, "r");
+	unsigned at = 0;
+	while (f && fgets(line, sizeof(line), f)) {
+		if (sscanf(line, "%x %99s", &at, name) == 2) {
+			roms->readyWait = !strcmp(name, "ready_wait") ? (uint16_t) at : roms->readyWait;
+			roms->readyWaitEnd = !strcmp(name, "ready_wait_end") ? (uint16_t) at : roms->readyWaitEnd;
+		}
+	}
+	if (f) {
+		fclose(f);
+	}
+}
+
+// Whether an address is read from the KERNAL or BASIC, or a copy of them
+static bool inSystem(const struct C64* o, unsigned a) {
+	const uint8_t* const page = o->reads[a >> 12];
+	const struct C64Roms* const r = &o->roms;
+	if (page == o->m.ram + (a & 0xF000) && r->kernal && r->basic && (a >= 0xE000 || a >> 13 == 5)) {
+		// a program's copy of them in RAM, which may have bytes changed
+		const uint8_t* const rom = a >= 0xE000 ? r->kernal : r->basic;
+		unsigned const from = a & 0x1FE0;
+		unsigned same = 0;
+		for (unsigned i = 0; i < 32; i++) {
+			same += rom[from + i] == o->m.ram[(a & 0xE000) + from + i];
+		}
+		return same >= 24;
+	}
+	return page && ((r->kernal && page >= r->kernal && page < r->kernal + C64_KERNAL_SIZE) || (r->basic && page >= r->basic && page < r->basic + C64_BASIC_SIZE));
+}
+
+// One instruction, and whether it was the program's own JSR or JMP to the system, or an RTS to where the system didn't call from: counted by
+// where to
+static uint32_t entries[0x10000];
+static bool returns[0x10000];
+static uint32_t leaves[0x10000];
+// The same for where it reads the system's ROMs as data: the address that's in the instruction, or in the pointer
+static uint32_t looks[0x10000];
+static void stepSeen(struct C64* o) {
+	enum { JSR = 0x20, JMP = 0x4C, JMP_THROUGH = 0x6C, RTS = 0x60 };
+	unsigned const pc = o->m.cpu.pc;
+	bool const own = !inSystem(o, pc) && o->reads[pc >> 12];
+	uint8_t const op = o->reads[pc >> 12] ? o->reads[pc >> 12][pc & 0xFFF] : 0;
+	if (own) {
+		enum { LDA_INDIRECT = 0xB1 };
+		static const uint8_t reads[] = { 0xAD, 0xBD, 0xB9, 0xAE, 0xBE, 0xAC, 0xBC, 0xCD, 0xDD, 0xD9, 0x2C, 0x4D, 0x5D, 0x59, 0x6D, 0x7D, 0x79, 0x2D, 0x0D };
+		uint8_t const low = o->reads[(pc + 1) >> 12 & 15] ? o->reads[(pc + 1) >> 12 & 15][(pc + 1) & 0xFFF] : 0;
+		uint8_t const high = o->reads[(pc + 2) >> 12 & 15] ? o->reads[(pc + 2) >> 12 & 15][(pc + 2) & 0xFFF] : 0;
+		unsigned at = 0;
+		if (op == LDA_INDIRECT) {
+			at = o->m.ram[low] | (unsigned) o->m.ram[(low + 1) & 0xFF] << 8;
+		} else if (memchr(reads, op, sizeof(reads))) {
+			at = low | (unsigned) high << 8;
+		}
+		looks[at] += at >= 0xA000 && inSystem(o, at);
+	}
+	if (!own && op == JSR) {
+		returns[(pc + 3) & 0xFFFF] = true;
+	}
+	c64Step(o);
+	unsigned const to = o->m.cpu.pc;
+	const uint8_t* const top = o->roms.kernal + 0x1FFA;
+	bool const interrupt = to == (unsigned) (top[0] | top[1] << 8) || to == (unsigned) (top[4] | top[5] << 8);
+	// (and where the system goes in a cartridge that has a BASIC of its own at A000)
+	if (!own && (op == JSR || op == JMP || op == JMP_THROUGH) && inSystem(o, pc) && to >> 13 == 5 && !inSystem(o, to)) {
+		leaves[to]++;
+	}
+	// (or the system's own RTS, to an address that the program put on the stack)
+	if (!own && op == RTS && inSystem(o, pc) && inSystem(o, to) && !returns[to] && !interrupt) {
+		entries[to]++;
+	}
+	if (own && (op == JSR || op == JMP || op == JMP_THROUGH || (op == RTS && !returns[to])) && inSystem(o, to) && !interrupt) {
+		entries[to]++;
+	}
+}
+
+// One instruction, and what it or the drive did to the serial bus
+static void stepBus(struct C64* o) {
+	static unsigned last = 0x100;
+	static uint64_t at;
+	c64Step(o);
+	unsigned const out = o->m.cia[1].pra & o->m.cia[1].ddra;
+	unsigned const own = (out >> 3 & 1 ? SERIAL_ATN : 0) | (out >> 4 & 1 ? SERIAL_CLOCK : 0) | (out >> 5 & 1 ? SERIAL_DATA : 0);
+	unsigned const now = own | (unsigned) drivePulls(&o->drive) << 4;
+	if (now != last) {
+		printf("bus %llu +%llu computer %c%c%c drive %c%c\n", (unsigned long long) o->m.clock, (unsigned long long) (o->m.clock - at), now & SERIAL_ATN ? 'A' : '-',
+			now & SERIAL_CLOCK ? 'C' : '-', now & SERIAL_DATA ? 'D' : '-', now >> 4 & SERIAL_CLOCK ? 'C' : '-', now >> 4 & SERIAL_DATA ? 'D' : '-');
+		last = now, at = o->m.clock;
+	}
 }
 
 static uint64_t hash(uint64_t h, const void* data, size_t size) {
@@ -111,11 +209,13 @@ static void screen(const struct C64* o, const char* name) {
 }
 
 // The instruction that's next; false for one of the system's own ROMs', which aren't looked into (docs/ROMS.md)
+static bool hidesOurs;
 static bool traceLine(const struct C64* o, char* line, size_t size) {
 	const struct M6502* const c = &o->m.cpu;
 	unsigned const part = c->pc >> 13;
 	const uint8_t* const page = o->reads[c->pc >> 12];
-	if (page && (part == 7 ? page == o->roms.kernal + (c->pc & 0x1000) : part == 5 && page == o->roms.basic + (c->pc & 0x1000))) {
+	// (our own may be seen: only those say where they wait)
+	if ((hidesOurs || !o->roms.readyWait) && page && (part == 7 ? page == o->roms.kernal + (c->pc & 0x1000) : part == 5 && page == o->roms.basic + (c->pc & 0x1000))) {
 		return false;
 	}
 	uint8_t code[3];
@@ -204,6 +304,7 @@ int main(int argc, char** argv) {
 	unsigned freezeAt = 0, keyAt = 0, key = 0;
 	unsigned traceAt = 0, traceCount = 0;
 	int watch = -1, change = -1;
+	bool enters = false, bus = false, whole = false;
 	unsigned turnAt = 0, pokeCount = 0;
 	struct { unsigned frame, at, byte; } pokes[16];
 	char turned[1024] = "";
@@ -222,7 +323,8 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		char const c = argv[i][1];
-		if (strchr("nhrbejlq", c)) {
+		if (strchr("nhrbejlqESLH", c)) {
+			enters |= c == 'E', bus |= c == 'S', whole |= c == 'L', hidesOurs |= c == 'H';
 			stops |= c == 'j', notched &= c != 'q', folds |= c == 'l';
 			ends |= c == 'e', ntsc |= c == 'n', hashes |= c == 'h', replay |= c == 'r', bench |= c == 'b';
 			continue;
@@ -269,6 +371,7 @@ int main(int argc, char** argv) {
 	c64Init(o);
 	o->roms.basic = rom(argv[1], "basic-901226-01.bin", C64_BASIC_SIZE);
 	o->roms.kernal = rom(argv[1], "kernal-901227-03.bin", C64_KERNAL_SIZE);
+	symbols(argv[1], &o->roms);
 	o->roms.chars = rom(argv[1], "chargen-901225-01.bin", C64_CHARS_SIZE);
 	c64SetVideo(o, ntsc ? C64_NTSC : (enum C64Video) video);
 	size_t size = 0;
@@ -316,6 +419,7 @@ int main(int argc, char** argv) {
 	if (o->cart.type == CART_GAME_SYSTEM) {
 		uint8_t* const own = rom(argv[1], "kernal-390852-01.bin", C64_KERNAL_SIZE);
 		o->roms.kernal = own ? own : o->roms.kernal;
+		o->roms.readyWaitEnd = own ? 0 : o->roms.readyWaitEnd;
 	}
 	if (!c64Runs(o)) {
 		return 1;
@@ -380,6 +484,21 @@ int main(int argc, char** argv) {
 		}
 		if (stops && n % 25 == 1) {
 			*kept = o->m;
+		}
+		while (whole && !o->m.vic.frame) {
+			static unsigned last = 0x10000;
+			char line[200];
+			if (o->m.cpu.pc != last && traceLine(o, line, sizeof(line))) {
+				puts(line);
+				last = o->m.cpu.pc;
+			}
+			c64Step(o);
+		}
+		while (bus && !o->m.vic.frame) {
+			stepBus(o);
+		}
+		while (enters && !o->m.vic.frame) {
+			stepSeen(o);
 		}
 		while (change >= 0 && !o->m.vic.frame) {
 			uint8_t const was = o->m.ram[change];
@@ -468,6 +587,17 @@ int main(int argc, char** argv) {
 		fclose(all);
 	}
 	double const took = (double) (clock() - start) / CLOCKS_PER_SEC;
+	for (unsigned a = 0; enters && a < 0x10000; a++) {
+		if (looks[a]) {
+			printf("reads %04X %u\n", a, looks[a]);
+		}
+		if (leaves[a]) {
+			printf("leaves for %04X %u\n", a, leaves[a]);
+		}
+		if (entries[a]) {
+			printf("enters %04X %u\n", a, entries[a]);
+		}
+	}
 	printf("%u frames, %llu samples, pc %04X%s, %.1f times full speed", frames, (unsigned long long) samples, o->m.cpu.pc,
 		o->m.cpu.jammed ? " (stopped)" : "", frames / c64FrameHz(o) / (took > 0 ? took : 1e-6));
 	if (tape) {

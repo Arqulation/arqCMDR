@@ -454,7 +454,13 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 	case CART_EXPERT: s->atKernal = s->ramHigh = second && s->atKernal; return bus;
 	case CART_WESTERMANN: s->lines = second ? CART_8K : s->lines; return bus;
 	case CART_REX: s->lines = !second ? s->lines : (address & 0xFF) < 0xC0 ? CART_OFF : CART_8K; return bus;
-	case CART_GAME_SYSTEM: s->lines = second ? s->lines : CART_OFF; return bus;
+	// A read goes back to the first bank: a loader does it last, and returns to code in that bank
+	case CART_GAME_SYSTEM:
+		if (!second) {
+			bank(c, s, 0, 0);
+			s->lines = CART_8K;
+		}
+		return bus;
 	case CART_DINAMIC:
 		if (!second) {
 			bank(c, s, address & 15, address & 15);

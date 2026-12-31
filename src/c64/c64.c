@@ -635,7 +635,10 @@ enum { KEYS_WAITING = 0xC6, CURSOR_OFF = 0xCC, KEYS_AT = 0x277 };
 
 bool c64Ready(const struct C64* o) {
 	const struct C64Machine* const m = &o->m;
-	return o->reads[14] == o->roms.kernal && !m->ram[CURSOR_OFF] && !m->ram[KEYS_WAITING] && m->cpu.pc >= 0xE5CD && m->cpu.pc < 0xE5D6;
+	enum { WAIT = 0xE5CD, WAIT_END = 0xE5D6 };
+	unsigned const first = o->roms.readyWaitEnd ? o->roms.readyWait : WAIT;
+	unsigned const end = o->roms.readyWaitEnd ? o->roms.readyWaitEnd : WAIT_END;
+	return o->reads[14] == o->roms.kernal && !m->ram[CURSOR_OFF] && !m->ram[KEYS_WAITING] && m->cpu.pc >= first && m->cpu.pc < end;
 }
 
 void c64Type(struct C64* o, const char* text) {
@@ -742,8 +745,11 @@ static void startDisk(struct C64* o) {
 }
 
 static void autostart(struct C64* o) {
-	enum { DONE = 2 };
+	enum { DONE = 2, DRIVE_STARTS = 1200000 };
 	bool const disk = o->drive.rom && o->drive.disk && !o->program && !o->tape;
+	if (disk && o->m.clock < DRIVE_STARTS) {
+		return;  // (the drive tests itself for a second, and doesn't listen before that; Commodore's KERNAL takes two)
+	}
 	if ((o->m.started == DONE && (!disk || o->m.again)) || !(o->tape || o->program || disk) || !c64Ready(o)) {
 		return;
 	}
@@ -849,7 +855,8 @@ void c64Loaded(struct C64* o) {
 	if (m->clock > UINT64_MAX / 2) {
 		m->clock = 0;
 	}
-	if (m->driveAt > m->clock || m->clock - m->driveAt > 0x10000) {
+	// With no drive its time stands still and is left as it was, so that the same state is saved again
+	if (o->drive.rom && (m->driveAt > m->clock || m->clock - m->driveAt > 0x10000)) {
 		m->driveAt = m->clock;
 	}
 	if (o->drive.rom) {

@@ -30,6 +30,7 @@ enum C64Video { C64_PAL, C64_NTSC, C64_NTSC_OLD, C64_PAL_N };
 enum { C64_BASIC_SIZE = 0x2000, C64_KERNAL_SIZE = 0x2000, C64_CHARS_SIZE = 0x1000 };
 struct C64Roms {
 	const uint8_t *basic, *kernal, *chars;
+	uint16_t readyWait, readyWaitEnd;  // where the KERNAL's loop is that waits for a key, for our own ROMs; 0: where Commodore's is
 };
 
 // The keyboard's matrix: a key is the CIA's port A line times 8 and its port B line
