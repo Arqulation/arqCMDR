@@ -66,6 +66,7 @@ static const struct { uint32_t crc; uint8_t hertz; } loaders[] = {
 	{ 0x83021E82, 60 }, { 0xB276EAFF, 60 },
 	{ 0x6761A41E, 50 }, { 0x828B8068, 50 }, { 0x347DF325, 50 },
 	{ 0xFBD694A1, 60 },  // (another's, with one for 50 Hz further down the disk)
+	{ 0xFE5E0BD6, 60 },  // (another's, which stops at 50 Hz)
 	{ 0x7216EBBC, 50 },  // (another's, which makes its code from a timer's counts)
 	{ 0x5786B86B, 50 },  // (another's, whose loop is as long as the drive's takes at 50 Hz)
 };
