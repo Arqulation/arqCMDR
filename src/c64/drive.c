@@ -363,7 +363,9 @@ void drivePower(struct Drive* d, double computerHz) {
 	d->idle = (struct DriveIdle) { .moved = true };
 	d->ratio = (uint64_t) (1000000 / computerHz * 4294967296.0);
 	s->at.random = 0x1541;
-	s->half = 34;
+	// (Track 17, where the last disk may have left it. The reset turns the motor on for a moment, with other coils: from track 18 the head would
+	// go to 19, and DOS takes the disk's ID from where it is. A disk can have another there)
+	s->half = 32;
 	s->bitAt = 32;
 	s->bus = 0xFF;
 	viaSerialPower(&s->via[0]);

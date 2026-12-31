@@ -59,10 +59,11 @@ static bool sector(struct ArqDisk* disk, unsigned track, unsigned number, uint8_
 }
 
 // Loaders that count cycles, by the CRC of the first sector of the disk's first program: each works on one kind of C64 only. The first
-// nine are versions of one maker's: one for 50 Hz waits a cycle less for each byte than the same for 60 Hz.
+// eleven are versions of one maker's: one for 50 Hz waits a cycle less for each byte than the same for 60 Hz.
 static const struct { uint32_t crc; uint8_t hertz; } loaders[] = {
 	{ 0x65CC0D0C, 60 }, { 0x7930A370, 60 }, { 0x75046974, 60 },
 	{ 0x22B4CD56, 60 }, { 0x05D18457, 60 }, { 0xD9922560, 60 },
+	{ 0x83021E82, 60 }, { 0xB276EAFF, 60 },
 	{ 0x6761A41E, 50 }, { 0x828B8068, 50 }, { 0x347DF325, 50 },
 	{ 0xFBD694A1, 60 },  // (another's, with one for 50 Hz further down the disk)
 	{ 0x7216EBBC, 50 },  // (another's, which makes its code from a timer's counts)
