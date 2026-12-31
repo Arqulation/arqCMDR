@@ -487,7 +487,10 @@ void driveLoaded(struct Drive* d) {
 		s->clock = 0;
 	}
 	uint64_t const now = s->clock << 4;
-	if (s->viaAt > s->clock || s->clock - s->viaAt > 0x20000) {
+	// (The VIAs are left behind until one next does something, and as the drive tests its memory at power that's long)
+	enum { OVER = 0x100 };
+	int const serial = viaSerialNextEvent(&s->via[0]), disk = viaDiskNextEvent(&s->via[1]);
+	if (s->viaAt > s->clock || s->clock - s->viaAt > (uint64_t) (serial < disk ? serial : disk) + OVER) {
 		s->viaAt = s->clock;
 	}
 	if (s->diskAt > now || (s->motor && now - s->diskAt > TURN)) {
