@@ -53,6 +53,7 @@ struct Cart {
 	unsigned banks;         // a power of 2
 	uint32_t crc;
 	bool firstStick;        // it's known to read both joysticks and to be played with the one in port 1
+	bool lucky;             // it's known to start only from some of the states a computer can come on in
 	char name[33];
 	bool ultimax;           // its program starts at reset without the computer's ROMs
 	bool ramShut;           // its RAM at ROML is written only in Ultimax mode; the computer's own is, otherwise

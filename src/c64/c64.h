@@ -64,6 +64,7 @@ struct C64Machine {
 	uint64_t clock;            // cycles since power
 	uint64_t ciaAt[2], sidAt;  // how far each of these has been run
 	uint64_t ciaDue[2], todDue, tapeDue;
+	uint64_t tapeStops;        // when the cassette's motor, switched off, comes to a stop (UINT64_MAX: it isn't about to)
 	uint32_t todPart;          // what's left over of the mains' last period
 	uint8_t portOut, portWays; // the 6510's port: what's written, and which lines are outputs
 	uint8_t portHeld;          // its lines that nothing drives, which hold what they last were until portFades

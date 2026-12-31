@@ -82,6 +82,11 @@ static bool openPlain(struct Cart* c, const uint8_t* data, size_t size) {
 // read them tells. Most others that read both go by either, and a few by port 2's only
 static const uint32_t firstSticks[] = { 0x185F2310, 0x6D8F51A4, 0xD5A4BBD6, 0x4B211F27, 0x13D082C1, 0x29424408, 0x16A574F9 };
 
+// Cartridges that have the KERNAL set its timer before anything has written the PAL flag it goes by (02A6), and later hide the I/O with
+// interrupts on: when the timer's falls in that moment nothing can answer it. With a RAM that comes up with 0 there it always does, and
+// otherwise it's the picture's place that decides
+static const uint32_t luckyOnes[] = { 0x6CCE06EB };
+
 bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wrong) {
 	memset(c, 0, sizeof(*c));
 	*wrong = "it isn't a C64 cartridge";
@@ -95,6 +100,9 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 	c->crc = arqCrc32(data, size);
 	for (unsigned n = 0; n < sizeof(firstSticks) / sizeof(*firstSticks); n++) {
 		c->firstStick |= firstSticks[n] == c->crc;
+	}
+	for (unsigned n = 0; n < sizeof(luckyOnes) / sizeof(*luckyOnes); n++) {
+		c->lucky |= luckyOnes[n] == c->crc;
 	}
 	if (size < 0x40 || memcmp(data, "C64 CARTRIDGE   ", 16)) {
 		if (!openPlain(c, data, size)) {

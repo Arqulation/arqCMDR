@@ -126,6 +126,7 @@ static void findDue(struct C64* o) {
 	const struct C64Machine* const m = &o->m;
 	uint64_t due = m->ciaDue[0] < m->ciaDue[1] ? m->ciaDue[0] : m->ciaDue[1];
 	due = m->todDue < due ? m->todDue : due;
+	due = m->tapeStops < due ? m->tapeStops : due;
 	o->due = m->tapeDue < due ? m->tapeDue : due;
 }
 
@@ -161,10 +162,21 @@ static void ciaPlan(struct C64Machine* m, unsigned n) {
 // (Past the end of what's on it too)
 static bool tapeMoves(const struct C64* o) { return o->tape && o->m.play && motorRuns(&o->m); }
 
+// How long the cassette's motor goes on turning once it's switched off, in cycles. A game whose music plays as it loads can have it off for
+// a thousandth of a second each frame, and a tape that stood still for that would have its waves too long
+enum { COASTS = 20000 };
+
 // The cassette's next change of level is planned, or put off while it stands still
 static void tapePlan(struct C64* o) {
 	struct C64Machine* const m = &o->m;
-	bool const moves = tapeMoves(o);
+	bool moves = tapeMoves(o);
+	if (!moves && m->tapeMoves && m->play && o->tape) {
+		m->tapeStops = m->tapeStops == UINT64_MAX ? m->clock + COASTS : m->tapeStops;
+		moves = m->clock < m->tapeStops;
+	}
+	if (moves == tapeMoves(o)) {
+		m->tapeStops = UINT64_MAX;
+	}
 	if (moves && !m->tapeMoves) {
 		m->tapeDue = m->clock + m->tapeLeft + 1;
 	} else if (!moves && m->tapeMoves) {
@@ -226,6 +238,9 @@ static __attribute__((noinline)) void happen(struct C64* o) {
 		uint32_t const part = m->todPart + videos[o->video].hz;
 		m->todDue += part / videos[o->video].mains;
 		m->todPart = part % videos[o->video].mains;
+	}
+	if (m->clock >= m->tapeStops) {
+		tapePlan(o);
 	}
 	while (m->clock >= m->tapeDue) {
 		tapeEdge(o);
@@ -622,6 +637,9 @@ void c64Power(struct C64* o) {
 		m->ram[a] = ((a >> 6 ^ a >> 14) & 1) ? 0xFF : 0;
 	}
 	vicPower(&m->vic, videos[o->video].vic);
+	if (o->cart.lucky) {
+		m->ram[0x2A6] = 0xFF, m->vic.raster = 120;
+	}
 	enum CiaKind const kind = o->laterCias ? CIA_6526A : CIA_6526;
 	ciaPower(&m->cia[0], kind);
 	ciaPower(&m->cia[1], kind);
@@ -630,7 +648,7 @@ void c64Power(struct C64* o) {
 	memset(m->pots, 0xFF, sizeof(m->pots));
 	arqTapeSeek(&m->tape, 0);
 	m->tapeLevel = 1;
-	m->tapeDue = UINT64_MAX;
+	m->tapeDue = m->tapeStops = UINT64_MAX;
 	m->todDue = videos[o->video].hz / videos[o->video].mains;
 	o->samples = 0;
 	drivePower(&o->drive, c64Hz(o));
@@ -897,7 +915,10 @@ void c64Loaded(struct C64* o) {
 		arqTapeLoaded(o->tape, &m->tape);
 		m->tapePart %= o->tape->hz;
 	}
-	m->tapeMoves = tapeMoves(o);
+	if (!o->tape || !m->play || motorRuns(m) || m->tapeStops > m->clock + COASTS) {
+		m->tapeStops = UINT64_MAX;
+	}
+	m->tapeMoves = m->tapeStops != UINT64_MAX || tapeMoves(o);
 	if (!m->tapeMoves) {
 		m->tapeDue = UINT64_MAX;
 	} else if (m->tapeDue + 1000 < m->clock) {
