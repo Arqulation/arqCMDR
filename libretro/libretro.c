@@ -540,7 +540,18 @@ static void cheatsApply(void) {
 	}
 }
 
+static bool saveTaken;  // the frontend's save file is in the cartridge
+
+// A cartridge's save, which the frontend has filled by now
+static void takeSave(void) {
+	if (c64.cart.keep && !saveTaken) {
+		keepSaveLoaded(c64.cart.keep, c64.cart.crc);
+	}
+	saveTaken = true;
+}
+
 void retro_run(void) {
+	takeSave();
 	input_poll_cb();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -634,7 +645,7 @@ static void loadRoms(void) {
 		free(roms[i]);
 		roms[i] = loadRom(i);
 	}
-	c64.roms = (struct C64Roms) { roms[0], roms[1], roms[2] };
+	c64.roms = (struct C64Roms) { .basic = roms[0], .kernal = roms[1], .chars = roms[2] };
 }
 
 static bool nameHas(const char* word) {
@@ -766,6 +777,7 @@ static void unload(void) {
 	loaderHertz = 0;
 	c64.drive.disk = NULL, c64.drive.rom = NULL;
 	cartClose(&c64.cart);
+	saveTaken = false;
 	free(program);
 	program = NULL;
 	c64.program = NULL;
@@ -773,7 +785,7 @@ static void unload(void) {
 		free(roms[i]);
 		roms[i] = NULL;
 	}
-	c64.roms = (struct C64Roms) { NULL, NULL, NULL };
+	c64.roms = (struct C64Roms) { 0 };
 	loaded = false;
 	oskUse(NULL, 0);
 }
@@ -882,13 +894,15 @@ void retro_reset(void) {
 enum { STATE_VERSION = 1, STATE_HEAD = 8, STATE_DRIVE = STATE_HEAD + sizeof(struct C64Machine) + OSK_STATE_SIZE + 1 };
 
 size_t retro_serialize_size(void) {
-	return loaded ? STATE_DRIVE + (onDisk ? sizeof(c64.drive.s) + disksStateSize() : 0) : 0;
+	// (A cartridge that keeps something is never there with a disk)
+	return loaded ? STATE_DRIVE + (onDisk ? sizeof(c64.drive.s) + disksStateSize() : c64.cart.keep ? keepStateSize(c64.cart.keep) : 0) : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < retro_serialize_size()) {
 		return false;
 	}
+	takeSave();
 	uint8_t* const out = data;
 	uint32_t const machine = sizeof(c64.m);
 	if (onDisk) {
@@ -903,10 +917,14 @@ bool retro_serialize(void* data, size_t size) {
 		memcpy(out + STATE_DRIVE, &c64.drive.s, sizeof(c64.drive.s));
 		return disksSave(out + STATE_DRIVE + sizeof(c64.drive.s));
 	}
+	if (c64.cart.keep) {
+		keepStateSave(c64.cart.keep, out + STATE_DRIVE);
+	}
 	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
+	takeSave();
 	const uint8_t* const in = data;
 	uint32_t const machine = sizeof(c64.m);
 	if (onDisk) {
@@ -923,15 +941,27 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (onDisk) {
 		memcpy(&c64.drive.s, in + STATE_DRIVE, sizeof(c64.drive.s));
 	}
+	if (c64.cart.keep) {
+		keepStateLoad(c64.cart.keep, in + STATE_DRIVE);
+	}
 	c64Loaded(&c64);
 	oskLoad(in + STATE_HEAD + sizeof(c64.m), OSK_STATE_SIZE);
 	return true;
 }
 
 void* retro_get_memory_data(unsigned id) {
+	size_t size;
+	if (loaded && id == RETRO_MEMORY_SAVE_RAM && c64.cart.keep) {
+		return keepSave(c64.cart.keep, &size);
+	}
 	return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? c64.m.ram : NULL;
 }
 
 size_t retro_get_memory_size(unsigned id) {
+	size_t size = 0;
+	if (loaded && id == RETRO_MEMORY_SAVE_RAM && c64.cart.keep) {
+		keepSave(c64.cart.keep, &size);
+		return size;
+	}
 	return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(c64.m.ram) : 0;
 }

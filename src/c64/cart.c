@@ -162,6 +162,17 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		// (Nor can one be in Ultimax mode with nothing to start from)
 		c->start = CART_8K;
 	}
+	if (c->type == CART_EASYFLASH) {
+		c->banks = CART_BANKS_MOST;  // (what its file leaves out is empty)
+	}
+	if (c->type == CART_EASYFLASH || c->type == CART_GMOD2) {
+		c->keep = keepOpen(c->rom, c->type == CART_EASYFLASH, c->crc);
+		if (!c->keep) {
+			*wrong = "there isn't enough memory";
+			cartClose(c);
+			return false;
+		}
+	}
 	c->ultimax = c->start == CART_ULTIMAX;
 	c->ramShut = c->type == CART_RETRO_REPLAY && c->subtype == 0;
 	c->watchesLow = c->type == CART_ZAXXON || c->type == CART_FASTLOAD;
@@ -169,6 +180,7 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 }
 
 void cartClose(struct Cart* c) {
+	keepClose(c->keep);
 	free(c->rom);
 	memset(c, 0, sizeof(*c));
 	c->type = CART_NONE;
@@ -177,6 +189,9 @@ void cartClose(struct Cart* c) {
 
 void cartReset(const struct Cart* c, struct CartState* s) {
 	memset(s, 0, sizeof(*s));
+	if (c->keep) {
+		keepReset(c->keep);
+	}
 	s->lines = c->rom ? c->start : CART_OFF;
 	s->charged = 512;
 	s->ramLow = c->type == CART_SNAPSHOT_5;  // (its register is 0 at reset, which is its RAM's to be seen)
@@ -419,6 +434,7 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 			bank(c, s, data & 0x3F, data & 0x3F);
 			s->control = data;
 			s->lines = data & 0x40 ? CART_OFF : CART_8K;
+			keepEeprom(c->keep, data & 0x40, data & 0x20, data & 0x10);
 		}
 		break;
 	default: break;
@@ -482,9 +498,17 @@ uint8_t cartReadIo(const struct Cart* c, struct CartState* s, unsigned address, 
 			s->high = 0;
 		}
 		return bus;
-	case CART_GMOD2: return second ? bus : (uint8_t) (bus | 0x80);  // (its EEPROM's data line, with nothing written there)
+	case CART_GMOD2: return second ? bus : (uint8_t) ((bus & 0x7F) | keepEepromOut(c->keep) << 7);
 	default: return bus;
 	}
+}
+
+bool cartWriteRom(const struct Cart* c, const struct CartState* s, unsigned address, uint8_t data) {
+	unsigned const chip = address >> 13 == 7;
+	if (!c->keep || !c->keep->flash || (!chip && address >> 13 != 4)) {
+		return false;
+	}
+	return keepFlash(c->keep, chip, (unsigned) (chip ? s->high : s->low) * CART_HALF | (address & (CART_HALF - 1)), data);
 }
 
 bool cartPress(const struct Cart* c, struct CartState* s) {

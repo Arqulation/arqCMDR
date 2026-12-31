@@ -7,6 +7,8 @@
 // What's in the C64's expansion port: a cartridge's ROM, and the board that puts it in the computer's memory. The
 // boards have the numbers the .crt format gives them.
 
+#include "keep.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -54,6 +56,7 @@ struct Cart {
 	bool ultimax;           // its program starts at reset without the computer's ROMs
 	bool ramShut;           // its RAM at ROML is written only in Ultimax mode; the computer's own is, otherwise
 	bool watchesLow;        // it wants to know of each read of ROML
+	struct Keep* keep;      // what it keeps with the computer off, or NULL
 };
 
 // A cartridge from a .crt file, or from a ROM alone (4, 8 or 16 KB). False when it isn't one, or is on a board that isn't
@@ -70,11 +73,18 @@ void cartWriteIo(const struct Cart* c, struct CartState* s, unsigned address, ui
 // for when it reads where that goes, which is when the board shows its own program.
 bool cartPress(const struct Cart* c, struct CartState* s);
 void cartFreeze(const struct Cart* c, struct CartState* s);
+// A write to ROML or ROMH in Ultimax mode, for a board with flash chips. True when what they show is somewhere else now
+bool cartWriteRom(const struct Cart* c, const struct CartState* s, unsigned address, uint8_t data);
 // A read of ROML, for a board that watches them
 void cartReadLow(const struct Cart* c, struct CartState* s, unsigned address, uint64_t clock);
 
 static inline uint8_t* cartRam(struct CartState* s) { return s->ram + (size_t) s->ramBank * CART_RAM; }
-static inline const uint8_t* cartLow(const struct Cart* c, const struct CartState* s) { return c->rom + (size_t) s->low * CART_BANK; }
-static inline const uint8_t* cartHigh(const struct Cart* c, const struct CartState* s) { return c->rom + (size_t) s->high * CART_BANK + CART_HALF; }
+// (A flash chip shows what it is for as long as a program has asked for that)
+static inline const uint8_t* cartLow(const struct Cart* c, const struct CartState* s) {
+	return c->keep && c->keep->s.identify[0] ? c->keep->ident : c->rom + (size_t) s->low * CART_BANK;
+}
+static inline const uint8_t* cartHigh(const struct Cart* c, const struct CartState* s) {
+	return c->keep && c->keep->s.identify[1] ? c->keep->ident : c->rom + (size_t) s->high * CART_BANK + CART_HALF;
+}
 
 #endif

@@ -17,7 +17,8 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [ ] Every cartridge in the set starts and answers input: those that use joystick port 1 known by themselves
 - [ ] Every tape in the set loads: all but a few of the 1,613 do (the first side of each game). Six to look into: two stay white after the last block, two run into their own protection's trap, one starts with interrupts on, and one's loader draws its color bars before it reads the timer, so on some lines a 0 comes out as a 1 and it depends on when PLAY goes down whether it starts
 - [x] The freezers' buttons, Magic Formel, the Expert, the Retro Replay and Nordic Replay
-- [ ] The boards left out for now: Pagefox, EasyFlash's and GMod2's saving
+- [x] What games save in an EasyFlash or a GMod2, in the save file and in states
+- [ ] The board left out for now: Pagefox
 - [x] The C64GS by itself, and the Max Machine's cartridges at 60 Hz (they use nothing else a C64 doesn't have)
 - [x] Paddles, the 1351 mouse and a joystick's second button
 - [ ] The light guns and pens

@@ -547,6 +547,8 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 		}
 	} else if (a >> 12 == 13 && o->io) {
 		writeIo(o, a, v);
+	} else if (o->cart.keep && cartWriteRom(&o->cart, &m->cart, a, v)) {
+		map(o);
 	}
 }
 
