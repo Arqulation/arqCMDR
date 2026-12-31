@@ -149,8 +149,9 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 		// (Two boards share the number: one has nothing at A000, as its file says, but for one with ROMs there)
 		c->start = upper || said == CART_16K ? CART_16K : CART_8K;
 	}
-	if (c->type == CART_PLAIN && c->start == CART_OFF) {
-		// (A file that says its ROM is never seen has that wrong)
+	if (c->type == CART_PLAIN && (c->start == CART_OFF || (c->start == CART_16K && !upper))) {
+		// (A file that says its ROM is never seen has that wrong, and so has one of 8K that says it's of 16K: with nothing at A000 BASIC is there, and
+		// some call it)
 		bool filled = false;
 		for (unsigned i = 0; i < CART_HALF; i++) {
 			filled |= c->rom[CART_HALF + i] != 0xFF;
