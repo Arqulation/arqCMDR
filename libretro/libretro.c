@@ -101,6 +101,16 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
 		"left half and A, B, X and Y over the right, and L and R type.",
 		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
+	{ "arq_cmdr_osk_type", "Keyboard Typing Buttons", NULL,
+		"Which buttons press the highlighted keys of the on-screen keyboard. Auto: L2 and R2 with sticks, L and R with Two-Thumb "
+		"Typing on Buttons.",
+		NULL, "input", { { "auto", "Auto" }, { "l_r", "L and R" }, { "l2_r2", "L2 and R2" }, { NULL, NULL } }, "auto" },
+	{ "arq_cmdr_osk_opacity", "Keyboard Opacity", NULL,
+		"How much of the picture the on-screen keyboard's keys hide.",
+		NULL, "input", { OSK_OPACITY_VALUES, { NULL, NULL } }, "50" },
+	{ "arq_cmdr_osk_place", "Keyboard Position", NULL,
+		"Where on the picture the on-screen keyboard opens.",
+		NULL, "input", { { "bottom", "Bottom" }, { "top", "Top" }, { NULL, NULL } }, "bottom" },
 	KEY_OPTION("b", "B", "Space"),
 	KEY_OPTION("start", "Start", "F1"),
 	KEY_OPTION("x", "X", "Return"),
@@ -271,6 +281,11 @@ static void readOptions(void) {
 		optionIs(environ_cb, "arq_cmdr_controller", "mouse") ? PLUG_MOUSE : PLUG_AUTO;
 	oskWanted = !optionIs(environ_cb, "arq_cmdr_osk", "disabled");
 	oskPadThumbs(optionIs(environ_cb, "arq_cmdr_osk_thumbs", "buttons"));
+	oskTypeWith(optionIs(environ_cb, "arq_cmdr_osk_type", "l_r") ? OSK_TYPE_L_R :
+		optionIs(environ_cb, "arq_cmdr_osk_type", "l2_r2") ? OSK_TYPE_L2_R2 : OSK_TYPE_AUTO);
+	oskAtTop(optionIs(environ_cb, "arq_cmdr_osk_place", "top"));
+	const char* const opacity = optionValue(environ_cb, "arq_cmdr_osk_opacity");
+	oskOpacity(opacity ? (unsigned) atoi(opacity) : 50);
 	stickWanted = !optionIs(environ_cb, "arq_cmdr_left_stick_dpad", "disabled");
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
