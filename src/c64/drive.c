@@ -210,7 +210,7 @@ static __attribute__((noinline)) void diskRun(struct Drive* d, uint64_t until) {
 			}
 			s->diskAt = next;
 			if (flux) {
-				if (s->flux) {
+				if (s->flux && s->fluxAt >= s->settles) {
 					s->since = 0;
 					s->bitAt = s->fluxAt + cellTicks(s) / 2;
 				}
@@ -249,14 +249,21 @@ static void diskOut(struct Drive* d, uint8_t v) {
 	}
 	s->motor = motor;
 	// (The stepper motor's four coils hold the head at every fourth half track, and pull it there from one beside)
-	unsigned const by = (v - s->half) & STEPS;
-	if (motor && (by == 1 || by == 3)) {
+	uint8_t const coils = v & STEPS;
+	if (motor && coils != s->coils) {
+		// (The head has weight: coils that change again within half a millisecond haven't moved it, only shaken it, and it's late for the next
+		// sector. The DOS holds each for 15, and games' loaders for 2 or more)
+		enum { QUICK = 1000, LATE = 10000 };
 		driveFlush(d);
-		if (by == 1) {
-			s->half += s->half < ARQ_DISK_CYLINDERS - 1;
-		} else {
-			s->half -= s->half > 0;
+		if (s->stepped && s->clock - s->stepped < QUICK) {
+			s->half = (uint8_t) (s->half - s->moved);
+			s->settles = (s->clock + LATE) << 4;
 		}
+		unsigned const by = (coils - s->half) & STEPS;
+		s->moved = by == 1 && s->half < ARQ_DISK_CYLINDERS - 1 ? 1 : by == 3 && s->half > 0 ? -1 : 0;
+		s->half = (uint8_t) (s->half + s->moved);
+		s->stepped = s->clock;
+		s->coils = coils;
 		seek(d);
 	}
 }
@@ -366,6 +373,7 @@ void drivePower(struct Drive* d, double computerHz) {
 	// (Track 17, where the last disk may have left it. The reset turns the motor on for a moment, with other coils: from track 18 the head would
 	// go to 19, and DOS takes the disk's ID from where it is. A disk can have another there)
 	s->half = 32;
+	s->coils = 32 & STEPS;
 	s->bitAt = 32;
 	s->bus = 0xFF;
 	viaSerialPower(&s->via[0]);
@@ -493,6 +501,16 @@ void driveLoaded(struct Drive* d) {
 	}
 	if (s->swapEnds > s->clock + SWAP) {
 		s->swapEnds = 0;
+	}
+	if (s->stepped > s->clock) {
+		s->stepped = 0;
+	}
+	s->coils &= STEPS;
+	if (s->moved < -1 || s->moved > 1 || s->half < s->moved || s->half - s->moved >= ARQ_DISK_CYLINDERS) {
+		s->moved = 0;
+	}
+	if (s->settles > now + 0x40000) {
+		s->settles = 0;
 	}
 	int64_t const part = (int64_t) s->part;
 	if (part > (int64_t) 8 << 32 || part < -((int64_t) 16 << 32)) {

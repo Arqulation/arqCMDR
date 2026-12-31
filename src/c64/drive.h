@@ -34,9 +34,12 @@ struct DriveState {
 	uint64_t part;             // what's left over of the computer's last cycle, in 2^-32 of one of the drive's
 	uint64_t swapEnds;         // a disk is on its way past the write protect sensor until then, in cycles
 	uint64_t outFrom;          // when the first bit in out began
+	uint64_t stepped, settles; // the head's last step, in cycles, and when it hears again after steps too quick for it
 	uint32_t outBits;
 	uint8_t lines;             // what the computer pulls low
 	uint8_t half;              // the head's half track
+	uint8_t coils;             // the stepper motor's coils, 0 to 3
+	int8_t moved;              // the half track the last change of them moved it, -1, 0 or 1
 	uint8_t motor, speed, writes;
 	uint8_t flux;              // whether there's one at fluxAt, or only more silence
 	uint8_t since;             // bits since the last flux, 0 to 3
