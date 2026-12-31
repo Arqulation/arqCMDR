@@ -52,6 +52,7 @@ struct Cart {
 	uint8_t* rom;           // CART_BANK bytes a bank: ROML's half, then ROMH's
 	unsigned banks;         // a power of 2
 	uint32_t crc;
+	bool firstStick;        // it's known to read both joysticks and to be played with the one in port 1
 	char name[33];
 	bool ultimax;           // its program starts at reset without the computer's ROMs
 	bool ramShut;           // its RAM at ROML is written only in Ultimax mode; the computer's own is, otherwise

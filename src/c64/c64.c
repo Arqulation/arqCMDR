@@ -200,6 +200,12 @@ static void tapeEdge(struct C64* o) {
 		ciaPlan(m, 0);
 	}
 	m->tapeLevel = level;
+	uint32_t const hz = videos[o->video].hz;
+	if (o->tape->hz != hz) {
+		uint64_t const part = (uint64_t) clocks * hz + m->tapePart;
+		clocks = (uint32_t) (part / o->tape->hz);
+		m->tapePart = (uint32_t) (part % o->tape->hz);
+	}
 	m->tapeDue += clocks ? clocks : 1;
 }
 
@@ -298,7 +304,8 @@ static void serialLines(struct C64* o, bool looks) {
 }
 
 // Which joystick a program reads: port A's lines are the one in port 2, and port B's the one in port 1, but for a read
-// that's after the keyboard, which picks a column with port A first
+// that's after the keyboard, which picks a column with port A first. (Some have it pick one column or the other for a few keys of their
+// own, and read the joystick with that: a keyboard takes eight)
 static void noteLook(struct C64* o, unsigned reg) {
 	struct C64Machine* const m = &o->m;
 	if (m->cpu.pc >= 0xE000 && o->roms.kernal && o->reads[14] == o->roms.kernal) {
@@ -308,19 +315,22 @@ static void noteLook(struct C64* o, unsigned reg) {
 	if (reg == CIA_PRA) {
 		m->looked |= 2;
 	} else {
-		m->looked |= with == 0xFF || with == m->lookedWith;
+		m->looked |= with == 0xFF || with == m->lookedWith || with == m->lookedBefore;
+		m->lookedBefore = with != m->lookedWith ? m->lookedWith : m->lookedBefore;
 		m->lookedWith = with;
 	}
 }
 
 // Once a frame. A few reads as a program starts don't count, and the answer stays until there's a good reason for the other
 static void judgeLooks(struct C64Machine* m) {
-	for (unsigned n = 0; n < 2; n++) {
-		uint8_t* const l = &m->looks[n];
-		*l = (uint8_t) (m->looked >> n & 1 ? (*l < 118 ? *l + 2 : 120) : *l ? *l - 1 : 0);
-	}
+	bool const first = m->looked & 1;
+	uint8_t* const l = m->looks;
+	// (Port 1's may be read every tenth frame only, while the other isn't at all: it's forgotten slowly, and counts where it's read again)
+	l[0] = (uint8_t) (first ? (l[0] < 116 ? l[0] + 4 : 120) : l[0] && !(m->frame & 7) ? l[0] - 1 : l[0]);
+	l[1] = (uint8_t) (m->looked & 2 ? (l[1] < 118 ? l[1] + 2 : 120) : l[1] ? l[1] - 1 : 0);
 	m->looked = 0;
-	m->firstStick = m->looks[1] >= 20 ? 0 : !m->looks[1] && m->looks[0] >= 60 ? 1 : m->firstStick;
+	// (One read of port 2 now and then doesn't make it the one, and the first after a pause leaves 2 here)
+	m->firstStick = l[1] >= 20 ? 0 : first && l[1] < 2 && l[0] >= 60 ? 1 : m->firstStick;
 	// (Some look at them every few frames. A game for paddles leaves them alone for seconds at a time, between two balls: it's taken for one for some 20 seconds more)
 	if (m->potLooked) {
 		m->potLooks = (uint8_t) (m->potLooks < 120 ? m->potLooks + 1 : 120);
@@ -331,7 +341,7 @@ static void judgeLooks(struct C64Machine* m) {
 	m->paddles = m->potLooks >= 100 || (m->potLooks && m->paddles);
 }
 
-unsigned c64StickPort(const struct C64* o) { return o->m.firstStick ? 0 : 1; }
+unsigned c64StickPort(const struct C64* o) { return o->m.firstStick || o->cart.firstStick ? 0 : 1; }
 
 // The SID measures the paddles every 512 cycles, those of the ports CIA 1's lines 6 and 7 let through. Called before either that
 // or a look at the result.
@@ -830,7 +840,7 @@ void c64Tape(struct C64* o, const struct ArqTape* tape) {
 	o->tape = tape;
 	arqTapeSeek(&m->tape, 0);
 	m->tapeLevel = 1;
-	m->tapeLeft = 0;
+	m->tapeLeft = m->tapePart = 0;
 	m->tapeOver = 0;
 	tapePlan(o);
 	findDue(o);
@@ -885,6 +895,7 @@ void c64Loaded(struct C64* o) {
 	m->tapeOver = m->tapeOver != 0, m->tapeLevel = m->tapeLevel != 0;
 	if (o->tape) {
 		arqTapeLoaded(o->tape, &m->tape);
+		m->tapePart %= o->tape->hz;
 	}
 	m->tapeMoves = tapeMoves(o);
 	if (!m->tapeMoves) {

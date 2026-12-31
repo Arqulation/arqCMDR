@@ -78,6 +78,10 @@ static bool openPlain(struct Cart* c, const uint8_t* data, size_t size) {
 	return putChip(c, 0, ultimax && size < 0x4000 ? 0xE000 : 0x8000, data, size);
 }
 
+// Cartridges that read both joysticks all the time, but start or play with port 1's only, by the CRC of the file: nothing in how they
+// read them tells. Most others that read both go by either, and a few by port 2's only
+static const uint32_t firstSticks[] = { 0x185F2310, 0x6D8F51A4, 0xD5A4BBD6, 0x4B211F27, 0x13D082C1, 0x29424408, 0x16A574F9 };
+
 bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wrong) {
 	memset(c, 0, sizeof(*c));
 	*wrong = "it isn't a C64 cartridge";
@@ -89,6 +93,9 @@ bool cartOpen(struct Cart* c, const uint8_t* data, size_t size, const char** wro
 	unsigned said = CART_OFF;
 	bool upper = false;  // it has ROMs of their own at A000
 	c->crc = arqCrc32(data, size);
+	for (unsigned n = 0; n < sizeof(firstSticks) / sizeof(*firstSticks); n++) {
+		c->firstStick |= firstSticks[n] == c->crc;
+	}
 	if (size < 0x40 || memcmp(data, "C64 CARTRIDGE   ", 16)) {
 		if (!openPlain(c, data, size)) {
 			cartClose(c);

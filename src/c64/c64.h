@@ -82,6 +82,7 @@ struct C64Machine {
 	uint8_t turned;            // the player is using a paddle, where that's found out by itself
 	uint8_t mouse[2];          // how far a mouse has gone, for whoever keeps it
 	uint8_t lookedWith;        // port A's lines as the program last read port B
+	uint8_t lookedBefore;      // and those before them, when they were others
 	uint8_t looked;            // the ports the program itself has read this frame, a bit each
 	uint8_t looks[2];          // how steadily it has of late
 	uint8_t firstStick;        // it uses the joystick in port 1, by that
@@ -89,6 +90,7 @@ struct C64Machine {
 	uint8_t asks;              // how many frames BASIC has been busy since it last waited for a line, from 1; 0 before it has
 	uint8_t play, tapeLevel, tapeMoves, tapeOver;
 	uint32_t tapeLeft;
+	uint32_t tapePart;         // what's left over of a cycle where the tape was timed with another computer's clock
 	struct ArqTapeAt tape;
 	uint64_t driveAt;          // how far the disk drive has been run
 	uint32_t frame;

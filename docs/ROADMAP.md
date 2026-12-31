@@ -14,7 +14,7 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] The on-screen keyboard, and keys on the pad's buttons
 - [x] Save states
 - [ ] The CPU, CIA, VIC-II and SID test programs
-- [ ] Every cartridge in the set starts and answers input: those that use joystick port 1 known by themselves
+- [ ] Every cartridge in the set starts and answers input, those that use joystick port 1 by themselves: all but one that wants the first C64's KERNAL
 - [ ] Every tape in the set loads: all but a few of the 1,613 do (the first side of each game). Six to look into: two stay white after the last block, two run into their own protection's trap, one starts with interrupts on, and one's loader draws its color bars before it reads the timer, so on some lines a 0 comes out as a 1 and it depends on when PLAY goes down whether it starts
 - [x] The freezers' buttons, Magic Formel, the Expert, the Retro Replay and Nordic Replay
 - [x] What games save in an EasyFlash or a GMod2, in the save file and in states
