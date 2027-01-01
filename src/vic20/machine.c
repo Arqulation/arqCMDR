@@ -63,6 +63,7 @@ static unsigned claims(const struct MachineGame* g) {
 
 static void closeGame(void) {
 	memset(vic20.cart, 0, sizeof(vic20.cart));
+	vic20.cartLate = false;
 	vic20.deck.tape = NULL, vic20.program = NULL;
 	vic20.drive.disk = NULL, vic20.drive.rom = NULL;
 	vic20.roms = (struct Vic20Roms) { 0 };

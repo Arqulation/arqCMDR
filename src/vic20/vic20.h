@@ -40,6 +40,7 @@ struct Vic20Machine {
 	uint8_t keys[8];           // a byte for each of port B's lines: the lines of port A its keys join it to
 	uint8_t pad, pots[2];      // the joystick (C64_UP and so on), and the paddles
 	uint8_t started, asks;
+	uint8_t cartOut;           // the cartridge isn't in yet (cartLate)
 	uint8_t color[0x400];
 	uint8_t ram[0x8000];       // 0000 to 7FFF
 	uint8_t high[0x2000];      // A000 to BFFF
@@ -53,6 +54,7 @@ struct Vic20 {
 	struct Deck deck;
 	struct Drive drive;
 	const uint8_t* cart[64];   // the cartridge's ROM in each KB, NULL where it has none; the caller's
+	bool cartLate;             // it goes in once BASIC is ready, and the computer is reset
 	unsigned start;            // the address a cartridge that doesn't start by itself is started at with SYS, or 0
 	bool autostart;
 	const uint8_t* program;    // a .prg's bytes, the caller's
@@ -73,7 +75,7 @@ void vic20Init(struct Vic20* o);
 double vic20Hz(const struct Vic20* o);
 double vic20FrameHz(const struct Vic20* o);
 double vic20SoundHz(const struct Vic20* o);
-// Puts a cartridge's ROM in at an address. Less than a block (8 KB) repeats through it, where nothing else is. False if it doesn't fit.
+// Puts a cartridge's ROM in at an address. Less than a block (8 KB), at its start, repeats through it where nothing else is. False if it doesn't fit.
 bool vic20Cart(struct Vic20* o, unsigned at, const uint8_t* rom, size_t size);
 bool vic20Runs(const struct Vic20* o);
 void vic20Power(struct Vic20* o);

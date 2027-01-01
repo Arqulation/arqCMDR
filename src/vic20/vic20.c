@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vic20.h"
+#include "crc32.h"
 #include "start.h"
 
 #include <stdio.h>
@@ -163,7 +164,7 @@ static void map(struct Vic20* o) {
 		o->reads[32 + n] = o->roms.chars ? o->roms.chars + 0x400 * n : NULL;
 	}
 	for (unsigned n = 0; n < 64; n++) {
-		if (o->cart[n]) {
+		if (o->cart[n] && !m->cartOut) {
 			o->reads[n] = o->cart[n], o->writes[n] = NULL;
 		}
 	}
@@ -182,7 +183,12 @@ bool vic20Cart(struct Vic20* o, unsigned at, const uint8_t* rom, size_t size) {
 	for (size_t n = 0; n < size / KB; n++) {
 		o->cart[at / KB + n] = rom + n * KB;
 	}
-	if (size < BLOCK) {
+	// Two dumps start with the keyboard and the screen's editor taken as set up, which the KERNAL does only without a cartridge: on a VIC-20
+	// that has shown READY they run
+	uint32_t const crc = arqCrc32(rom, size);
+	o->cartLate |= crc == 0xC238527C || crc == 0x24D08856;
+	// (One that's in a block's second half answers only there)
+	if (size < BLOCK && at % BLOCK == 0) {
 		unsigned const block = at / BLOCK * (BLOCK / KB);
 		for (unsigned n = 0; n < BLOCK / KB; n++) {
 			if (!o->cart[block + n]) {
@@ -340,6 +346,7 @@ void vic20Power(struct Vic20* o) {
 	struct Vic20Machine* const m = &o->m;
 	memset(m, 0, sizeof(*m));
 	m->expansion = o->expansion;
+	m->cartOut = o->cartLate;
 	// The RAM comes up with more ones than zeros where programs look, going by what real ones were found with
 	for (unsigned a = 0; a < sizeof(m->ram); a++) {
 		m->ram[a] = (a >> 1 ^ a >> 2) & 1 ? 0xFF : 0;
@@ -475,7 +482,12 @@ void vic20Frame(struct Vic20* o) {
 	if (o->deck.tape && !m->deck.play && !m->deck.over) {
 		pressPlay(o);
 	}
-	if (o->autostart) {
+	if (m->cartOut) {
+		if (vic20Ready(o)) {
+			m->cartOut = 0;
+			restart(o);
+		}
+	} else if (o->autostart) {
 		autostart(o);
 	}
 }
