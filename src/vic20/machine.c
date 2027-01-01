@@ -6,6 +6,7 @@
 
 #include "machine.h"
 #include "palette.h"
+#include "start.h"
 #include "vic20.h"
 
 #include <stdio.h>
@@ -104,6 +105,7 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 	if (g->disk) {
 		vic20.drive.rom = g->roms[DOS];
 		vic20.drive.disk = g->disk;
+		vic20.expansion = (uint8_t) vic20Wants(diskLoadsAt(g->disk));
 	}
 	vic20.deck.tape = g->tape;
 	vic20.expansion = vic20Memory >= 0 ? (uint8_t) vic20Memory : vic20.expansion;

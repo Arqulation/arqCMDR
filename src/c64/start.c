@@ -209,6 +209,11 @@ static bool firstSector(struct ArqDisk* disk, uint8_t first[256], uint8_t name[1
 	return list[3] <= 35 && sector(disk, list[3], list[4], first);
 }
 
+unsigned diskLoadsAt(struct ArqDisk* disk) {
+	uint8_t first[256], name[16];
+	return firstSector(disk, first, name) ? first[2] | (unsigned) first[3] << 8 : 0;
+}
+
 bool c64Starts(struct ArqDisk* disk) {
 	enum { DIRECTORY = 18, TRACKS = 35, CLOSED = 0x80, PROGRAM = 2 };
 	uint8_t list[256], first[256];

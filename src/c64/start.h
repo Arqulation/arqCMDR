@@ -14,6 +14,9 @@
 // again: for one whose first program has run and loaded nothing. *away: whether it was saved where another computer has BASIC (c64Moves).
 unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again, bool* away);
 
+// Where the disk's first program was saved from, or 0 without one
+unsigned diskLoadsAt(struct ArqDisk* disk);
+
 // Whether there's a program on the disk at all, among its first files
 bool c64Starts(struct ArqDisk* disk);
 

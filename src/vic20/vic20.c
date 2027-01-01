@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vic20.h"
+#include "start.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -376,8 +377,9 @@ void vic20Type(struct Vic20* o, const char* text) {
 }
 
 unsigned vic20Wants(unsigned at) {
-	enum { WITH_3K = 0x0401, ALONE = 0x1001 };
-	return at == ALONE ? 0 : at >= 0x0400 && at < 0x1000 && at >= WITH_3K ? VIC20_3K : at >= 0xA000 ? VIC20_BLOCK5 : at > ALONE ? VIC20_24K : 0;
+	enum { WITH_3K = 0x0401, C64_BASIC = 0x0801, ALONE = 0x1001 };
+	// (One from a C64's BASIC is moved to where this one's is)
+	return at == ALONE || at == C64_BASIC ? 0 : at < 0x1000 && at >= WITH_3K ? VIC20_3K : at >= 0xA000 ? VIC20_BLOCK5 : at > ALONE ? VIC20_24K : 0;
 }
 
 // Puts the program (its address first) in memory as LOAD would
@@ -425,7 +427,10 @@ static void autostart(struct Vic20* o) {
 		}
 		m->started = DONE;
 	} else if (disk) {
-		vic20Type(o, m->started == FRESH ? "L\xCF\"*\",8,1\r" : "RUN\r");
+		// (BASIC's own goes to where BASIC is with the memory there is, and another where it was saved from)
+		unsigned const at = m->started == FRESH ? diskLoadsAt(o->drive.disk) : 0;
+		bool const basic = at == 0x0401 || at == 0x0801 || at == 0x1001 || at == 0x1201;
+		vic20Type(o, m->started != FRESH ? "RUN\r" : basic ? "L\xCF\"*\",8\r" : "L\xCF\"*\",8,1\r");
 		m->started++;
 	} else {
 		vic20Type(o, "LOAD\rRUN\r");
