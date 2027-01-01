@@ -8,5 +8,7 @@
 
 // The VIC-II's 16 colors as 0xRRGGBB
 void paletteVic2(uint32_t out[16]);
+// The VIC's
+void paletteVic(uint32_t out[16]);
 
 #endif

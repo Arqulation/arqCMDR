@@ -22,3 +22,21 @@ void paletteVic2(uint32_t out[16]) {
 		}
 	}
 }
+
+// The VIC's are six hues and their opposites at two strengths, black and white: each a brightness, an angle and a strength, set by eye after the
+// names the Programmer's Reference Guide gives them
+void paletteVic(uint32_t out[16]) {
+	static const struct { double y; int angle; double strength; } colors[16] = {
+		{ 0, 0, 0 }, { 1, 0, 0 }, { 0.33, 110, 0.21 }, { 0.70, 290, 0.17 }, { 0.40, 50, 0.24 }, { 0.58, 230, 0.24 }, { 0.28, 352, 0.25 }, { 0.80, 172, 0.24 },
+		{ 0.50, 140, 0.20 }, { 0.76, 140, 0.13 }, { 0.70, 110, 0.11 }, { 0.86, 290, 0.10 }, { 0.73, 50, 0.13 }, { 0.82, 230, 0.14 }, { 0.68, 352, 0.14 },
+		{ 0.91, 172, 0.15 },
+	};
+	for (int i = 0; i < 16; i++) {
+		double const y = colors[i].y, angle = colors[i].angle * 3.14159265358979 / 180, u = colors[i].strength * cos(angle), v = colors[i].strength * sin(angle) * 1.4;
+		double const rgb[3] = { y + 1.140 * v, y - 0.395 * u - 0.581 * v, y + 2.032 * u };
+		out[i] = 0;
+		for (int n = 0; n < 3; n++) {
+			out[i] = out[i] << 8 | (uint32_t) lrint(255.0 * (rgb[n] < 0 ? 0 : rgb[n] > 1 ? 1 : rgb[n]));
+		}
+	}
+}
