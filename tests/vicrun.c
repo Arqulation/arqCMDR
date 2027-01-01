@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // Runs the VIC-20 without a frontend: vicrun ROMS [file[@address]...] [-n] [-m expansion] [-f frames] [-s every] [-o name] [-e] [-h] [-S address] [-p FRAME:HEX]
+// [-k FRAME:KEY] [-x FRAME:VALUE]
 // ROMS is a folder with basic, kernal, chargen and maybe dos1541. A .prg is loaded, .tap played, .d64 and the like put in the drive, others are
-// cartridges. -e ends with what a test program writes to 910F; -h prints a hash of all pictures and sound.
+// cartridges. -e ends with what a test program writes to 910F; -h prints a hash of all pictures and sound. -k presses a key for 10
+// frames, by its number in enum C64Key, and -x turns both paddles.
 
 #include "../src/vic20/vic20.h"
 #include "../src/palette.h"
@@ -61,6 +63,7 @@ int main(int argc, char** argv) {
 	const char* name = "vic";
 	unsigned frames = 300, every = 0, pads[64][2], padCount = 0;
 	int memory = -1;
+	unsigned keys[64][2], keyCount = 0, potFrom = ~0u, potX = 255;
 	bool ends = false, hashes = false;
 	struct ArqTape* tape = NULL;
 	for (int i = 2; i < argc; i++) {
@@ -73,6 +76,8 @@ int main(int argc, char** argv) {
 			case 'm': memory = atoi(argv[++i]); break;
 			case 'f': frames = (unsigned) atoi(argv[++i]); break;
 			case 's': every = (unsigned) atoi(argv[++i]); break;
+			case 'k': keyCount += keyCount < 64 && sscanf(argv[++i], "%u:%u", &keys[keyCount][0], &keys[keyCount][1]) == 2; break;
+			case 'x': potFrom = 0, potX = 255, sscanf(argv[++i], "%u:%u", &potFrom, &potX); break;
 			case 'S': o.start = (unsigned) atoi(argv[++i]); break;
 			case 'o': name = argv[++i]; break;
 			case 'p': padCount += padCount < 64 && sscanf(argv[++i], "%u:%x", &pads[padCount][0], &pads[padCount][1]) == 2; break;
@@ -123,6 +128,14 @@ int main(int argc, char** argv) {
 			if (pads[n][0] == frame) {
 				vic20Pad(&o, (uint8_t) pads[n][1]);
 			}
+		}
+		for (unsigned n = 0; n < keyCount; n++) {
+			if (frame == keys[n][0] || frame == keys[n][0] + 10) {
+				vic20Key(&o, (enum C64Key) keys[n][1], frame == keys[n][0]);
+			}
+		}
+		if (frame == potFrom) {
+			vic20Pots(&o, (uint8_t) potX, (uint8_t) potX);
 		}
 		vic20Frame(&o);
 		samples += o.samples;
