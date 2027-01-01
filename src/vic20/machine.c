@@ -94,8 +94,6 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 			return false;
 		}
 		itself |= two || alone || (at == LAST && starts(p->data, p->size));
-		// (Some end in the 8 KB below that, and repeat)
-		itself |= at == 0xB000 && starts(p->data, p->size);
 	}
 	if (g->partCount && !itself) {
 		// It's started with a SYS, which No-Intro's name says; else it's where the cartridge begins

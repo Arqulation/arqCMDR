@@ -347,6 +347,12 @@ void vic20Power(struct Vic20* o) {
 	enum { SCREEN_PAGE = 0x288, TABLE = 0x1046 };
 	m->ram[SCREEN_PAGE] = m->ram[TABLE] = 0xFF;  // (two cartridges want these, by testprogs' VIC20/raminitpattern)
 	chipPower(&m->vic, videos[o->video].vic);
+	// (The chip has no reset, so a game that's reset into has the picture as the KERNAL left it, and a few cartridges that never
+	// set its size need that. These are the KERNAL's own 16 values)
+	enum { VIC_VALUES = 0xDE4 };
+	for (unsigned n = 0; n < 16 && o->roms.kernal; n++) {
+		chipWrite(&m->vic, 0x9000 + n, o->roms.kernal[VIC_VALUES + n]);
+	}
 	viaJoyPower(&m->via[0]);
 	viaKeysPower(&m->via[1]);
 	m->pots[0] = m->pots[1] = 0xFF;
@@ -453,6 +459,9 @@ void vic20Frame(struct Vic20* o) {
 	o->samples = 0;
 	uint64_t const latest = m->clock + 2 * 312 * 71;
 	while (!m->vic.frame && m->clock < latest) {
+#ifdef VIC20_TRACE
+		VIC20_TRACE(o);
+#endif
 		c6502Step(o, &m->cpu);
 	}
 	m->vic.frame = 0;
