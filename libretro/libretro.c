@@ -751,8 +751,9 @@ static void readGame(const struct retro_game_info* game, struct MachineGame* g) 
 // Whether a folder of the game's is named after a machine
 static bool folderIs(const struct Machine* m, const char* path) {
 	size_t const length = strlen(m->key);
-	for (const char* at = path; (at = strchr(at, '/')) != NULL; at++) {
-		if (!strncasecmp(at + 1, m->key, length) && at[1 + length] == '/') {
+	for (const char* at = path; at; at = strchr(at, '/')) {
+		at += *at == '/';
+		if (!strncasecmp(at, m->key, length) && at[length] == '/') {
 			return true;
 		}
 	}
