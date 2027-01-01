@@ -28,6 +28,15 @@ moves over its half of the keyboard and L2 and R2 type; the D-pad and A do too. 
 RETURN. On a touch screen, touch the keys. For a controller without sticks, set "Two-Thumb Typing" (Core Options > Input) to
 Buttons.
 
+Two taps on SHIFT, CTRL or the Commodore key hold it, and the next lets it go. R3 moves the keyboard to the picture's other
+end, and so does the arrow in its corner on a touch screen. These options, under Input too, apply at once:
+
+| Option | Values | Default |
+|---|---|---|
+| Keyboard Typing Buttons: which press the highlighted keys (Auto: L2 and R2, or L and R with "Two-Thumb Typing" on Buttons) | Auto, L and R, L2 and R2 | Auto |
+| Keyboard Opacity: how much of the picture the keys hide | 10% to 100%, in steps of 10 | 50% |
+| Keyboard Position: where on the picture it opens | Bottom, Top | Bottom |
+
 ## Building
 
 ```sh
