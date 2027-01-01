@@ -71,6 +71,9 @@ add_executable(coretest tests/coretest.c)
 target_include_directories(coretest PRIVATE arqulators/libretro)
 target_link_libraries(coretest ZLIB::ZLIB dl)
 
+# The C128's MMU against its manual
+add_executable(mmutest tests/mmutest.c src/c128/mmu.c)
+
 # What cartridges keep with the computer off
 add_executable(keeptest tests/keeptest.c)
 target_include_directories(keeptest PRIVATE arqulators/libretro)
