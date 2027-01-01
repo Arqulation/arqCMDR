@@ -38,7 +38,12 @@ failures are listed here, and every game of its kind starts and answers the cont
 
 ## 3. VIC-20
 
-- [ ] The VIC (6560 and 6561), memory expansions, cartridges and tapes
+- [x] The VIC (6560 and 6561; new in Arqulators), memory expansions and the 6522s: 67 of 67 test programs pass
+- [x] Cartridges, one file or several, and those started with a SYS
+- [x] Tapes
+- [ ] Disks, with the memory their first program needs
+- [ ] Every cartridge in the set starts and answers input, at 50 and 60 Hz
+- [ ] Paddles in the games that have them
 
 ## 4. C128, Plus/4 and C16, PET
 

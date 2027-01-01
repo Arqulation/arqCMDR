@@ -1,13 +1,16 @@
 # arqCMDR
 
 An emulator of Commodore's 8-bit computers, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. It begins with the Commodore 64, from cartridges, tapes, disks and programs (`docs/ROADMAP.md` has what's still
-to come: the other computers).
+app. It has the Commodore 64 and the VIC-20, with cartridges, tapes, disks and programs (`docs/ROADMAP.md` has what's
+still to come: the other computers).
+
+It picks the computer by the game: by its file, by what a tape says it was made for, or by the name of its folder (`c64` or
+`vic20`), which a disk needs. "Computer" (Core Options > System) says which one instead.
 
 ## System ROMs
 
-These go in the system folder, or in `vice/C64` in it. They're known by their contents, and none is built in. Only
-cartridges made for the Max Machine run without them.
+These go in the system folder, or in `vice/C64` and `vice/VIC20` in it (or `data` for `vice`). They're known by their contents,
+and none is built in. Only cartridges made for the Max Machine run without them.
 
 | File | What it is |
 |---|---|
@@ -15,7 +18,17 @@ cartridges made for the Max Machine run without them.
 | `kernal-901227-03.bin` | The KERNAL, 8 KB |
 | `chargen-901225-01.bin` | The characters, 4 KB |
 | `kernal-390852-01.bin` | The C64 Games System's KERNAL, 8 KB: its cartridges use it, and one won't start without it |
-| `dos1541-325302-01+901229-05.bin` | The 1541 disk drive's DOS, for games on disk |
+| `dos1541-325302-01+901229-05.bin` | The 1541 disk drive's DOS, for games on disk (both computers) |
+| `basic-901486-01.bin` | The VIC-20's BASIC, 8 KB |
+| `kernal-901486-07.bin` | The VIC-20's KERNAL, 8 KB |
+| `kernal-901486-06.bin` | The American VIC-20's KERNAL, 8 KB: without it the other is used for both |
+| `chargen-901460-03.bin` | The VIC-20's characters, 4 KB |
+
+## VIC-20 cartridges
+
+A cartridge's file ends in where it goes in memory, as `.a0` or `.60`, and an archive may have several that belong together. One
+that doesn't start by itself is started with the SYS in its name, as `(SYS 32592)`. "VIC-20 Memory" (Core Options > System) adds
+RAM; on Auto a program gets what it needs by where it loads.
 
 ## Controls
 
