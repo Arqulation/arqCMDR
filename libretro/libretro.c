@@ -637,7 +637,7 @@ void retro_run(void) {
 // The computer's ROMs, by the names emulators give them, in the system folder or one of these in it; the CRC-32 tells
 // that each is what its name says
 static uint8_t* loadRom(const struct MachineRom* r) {
-	char folders[6][32] = { "", "arqcmdr/" };
+	char folders[8][32] = { "", "arqcmdr/" };
 	char upper[16];
 	snprintf(upper, sizeof(upper), "%s", machine->key);
 	for (char* c = upper; *c; c++) {
@@ -647,6 +647,9 @@ static uint8_t* loadRom(const struct MachineRom* r) {
 	snprintf(folders[3], sizeof(folders[3]), "%s/", machine->key);
 	snprintf(folders[4], sizeof(folders[4]), "%s/", upper);
 	snprintf(folders[5], sizeof(folders[5]), "vice/DRIVES/");
+	// (VICE's own folder of them)
+	snprintf(folders[6], sizeof(folders[6]), "data/%s/", upper);
+	snprintf(folders[7], sizeof(folders[7]), "data/DRIVES/");
 	for (size_t f = 0; f < sizeof(folders) / sizeof(*folders); f++) {
 		for (int i = 0; r->files[i].name; i++) {
 			char path[256];
