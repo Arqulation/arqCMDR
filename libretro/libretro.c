@@ -920,9 +920,7 @@ bool retro_serialize(void* data, size_t size) {
 	takeSave();
 	uint8_t* const out = data;
 	uint32_t const machine = sizeof(c64.m);
-	if (onDisk) {
-		driveFlush(&c64.drive);
-	}
+	// (What's half written stays so, here and in the state: a write put on the disk in two parts isn't quite the same)
 	memcpy(out, "CMDR", 4);
 	out[4] = STATE_VERSION, out[5] = (uint8_t) machine, out[6] = (uint8_t) (machine >> 8), out[7] = (uint8_t) (machine >> 16);
 	memcpy(out + STATE_HEAD, &c64.m, sizeof(c64.m));
