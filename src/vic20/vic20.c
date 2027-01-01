@@ -489,6 +489,7 @@ static void judgePaddles(struct Vic20Machine* m) {
 	} else if (m->potLooks && (!m->paddles || !(m->frame & 7))) {
 		m->potLooks--;
 	}
+	m->potRests = (uint8_t) (m->potLooked ? 0 : m->potRests < 255 ? m->potRests + 1 : 255);
 	m->paddles = m->potLooks >= SURE || (m->potLooks && m->paddles);
 }
 
@@ -555,7 +556,8 @@ void vic20Pad(struct Vic20* o, uint8_t pad) {
 	o->m.pad = pad & 31;
 }
 
-bool vic20UsesPaddles(const struct Vic20* o) { return o->m.paddles; }
+// (One that asks for a joystick or a paddle first leaves the paddles alone once a joystick is chosen, and the stick has to be one at once)
+bool vic20UsesPaddles(const struct Vic20* o) { return o->m.paddles && o->m.potRests < 50; }
 
 void vic20Pots(struct Vic20* o, uint8_t x, uint8_t y) { o->m.pots[0] = x, o->m.pots[1] = y; }
 

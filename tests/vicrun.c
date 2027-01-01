@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
 		}
 		fclose(f);
 	}
-	if (o.m.paddles) {
+	if (vic20UsesPaddles(&o)) {
 		printf("it reads the paddles all the time\n");
 	}
 	printf("%u frames, %zu samples, pc %04X, hash %08X\n", frame, samples, o.m.cpu.pc, hash);

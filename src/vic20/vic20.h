@@ -40,7 +40,7 @@ struct Vic20Machine {
 	uint8_t keys[8];           // a byte for each of port B's lines: the lines of port A its keys join it to
 	uint8_t pad, pots[2];      // the joystick (C64_UP and so on), and the paddles
 	uint8_t started, asks;
-	uint8_t potLooked, potLooks, paddles;  // how lately and how steadily the program has read the paddles, and whether it's a game for them
+	uint8_t potLooked, potLooks, potRests, paddles;  // how lately and how steadily the program has read the paddles, and whether it's a game for them
 	uint8_t turned;            // the player uses the stick as one (the frontend's)
 	uint8_t cartOut;           // the cartridge isn't in yet (cartLate)
 	uint8_t color[0x400];
@@ -87,7 +87,7 @@ void vic20Frame(struct Vic20* o);
 void vic20Key(struct Vic20* o, enum C64Key key, bool held);  // (its keys have the C64's names)
 void vic20Pad(struct Vic20* o, uint8_t pad);
 void vic20Pots(struct Vic20* o, uint8_t x, uint8_t y);
-// Whether the program reads the paddles all the time
+// Whether it's a game for paddles and has read them in the last second
 bool vic20UsesPaddles(const struct Vic20* o);
 void vic20Tape(struct Vic20* o, const struct ArqTape* tape);
 void vic20Play(struct Vic20* o, bool down);
