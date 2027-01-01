@@ -78,6 +78,8 @@ struct Machine {
 	unsigned (*stickPort)(void);  // the one the program uses, from 0
 	void (*pots)(unsigned port, uint8_t x, uint8_t y);
 	bool (*usesPaddles)(void);
+	uint8_t* turned;              // whether the player uses the stick as one, in its state
+	const uint8_t* potPorts;      // the ports the program last read those of, a bit each; NULL with one port
 	void (*insertTape)(const struct ArqTape* tape);
 	bool (*tapeRuns)(void);
 	void (*insertDisk)(struct ArqDisk* disk);

@@ -236,6 +236,7 @@ static __attribute__((noinline)) uint8_t readIo(struct Vic20* o, unsigned a) {
 	bool anyone = false;
 	if (!(a & 0x300) && !(a & 0xF0)) {
 		v = chipRead(&m->vic, a), anyone = true;
+		m->potLooked = (a & 14) == 8 ? 4 : m->potLooked;
 	}
 	if (a & 0x30) {
 		viaSync(o);
@@ -461,6 +462,19 @@ static void pressPlay(struct Vic20* o) {
 	}
 }
 
+// A game for paddles reads them every few frames, but may leave them alone for seconds at a time, between two balls: it's taken for one for
+// some 20 seconds more
+static void judgePaddles(struct Vic20Machine* m) {
+	enum { SURE = 100, MOST = 120 };
+	if (m->potLooked) {
+		m->potLooks = (uint8_t) (m->potLooks < MOST ? m->potLooks + 1 : MOST);
+		m->potLooked--;
+	} else if (m->potLooks && (!m->paddles || !(m->frame & 7))) {
+		m->potLooks--;
+	}
+	m->paddles = m->potLooks >= SURE || (m->potLooks && m->paddles);
+}
+
 void vic20Frame(struct Vic20* o) {
 	struct Vic20Machine* const m = &o->m;
 	o->samples = 0;
@@ -473,6 +487,7 @@ void vic20Frame(struct Vic20* o) {
 	}
 	m->vic.frame = 0;
 	m->frame++;
+	judgePaddles(m);
 	m->vic.potX = m->pots[0], m->vic.potY = m->pots[1];
 	if (o->drive.rom) {
 		viaSync(o);
@@ -520,6 +535,8 @@ void vic20Pad(struct Vic20* o, uint8_t pad) {
 	o->m.pad = pad & 31;
 }
 
+bool vic20UsesPaddles(const struct Vic20* o) { return o->m.paddles; }
+
 void vic20Pots(struct Vic20* o, uint8_t x, uint8_t y) { o->m.pots[0] = x, o->m.pots[1] = y; }
 
 void vic20Tape(struct Vic20* o, const struct ArqTape* tape) {
@@ -555,6 +572,7 @@ void vic20Loaded(struct Vic20* o) {
 	deckLoaded(&o->deck, &m->deck, m->clock);
 	m->expansion &= VIC20_ALL;
 	m->nmiLine = m->nmiLine != 0, m->restore = m->restore != 0, m->pad &= 31;
+	m->cartOut = m->cartOut != 0, m->turned = m->turned != 0, m->paddles = m->paddles != 0, m->potLooked = m->potLooked > 4 ? 4 : m->potLooked;
 	for (unsigned n = 0; n < sizeof(m->color); n++) {
 		m->color[n] &= 15;
 	}

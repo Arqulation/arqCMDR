@@ -136,6 +136,9 @@ int main(int argc, char** argv) {
 	if (ends) {
 		printf("%s\n", o.told < 0 ? "no answer" : o.told ? "FAIL" : "PASS");
 	}
+	if (o.m.paddles) {
+		printf("it reads the paddles all the time\n");
+	}
 	printf("%u frames, %zu samples, pc %04X, hash %08X\n", frame, samples, o.m.cpu.pc, hash);
 	return 0;
 }

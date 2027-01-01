@@ -445,19 +445,19 @@ static void readPots(bool pads[2][16], uint8_t lines[2], unsigned at) {
 	} else {
 		// Auto takes the stick for a paddle from when it's moved until the joystick is
 		if (lines[0] & ~C64_FIRE || plugged == PLUG_JOYSTICK) {
-			m->turned = 0;
+			*machine->turned = 0;
 		} else if (machine->usesPaddles() && abs(leftStick(0, RETRO_DEVICE_ID_ANALOG_X)) > 0x1800) {
-			m->turned = 1;
+			*machine->turned = 1;
 		}
-		if (plugged == PLUG_PADDLES || (m->turned && machine->usesPaddles())) {
+		if (plugged == PLUG_PADDLES || (*machine->turned && machine->usesPaddles())) {
 			// (In the port the program looks at them in, unless the player has picked it)
-			unsigned const port = firstPort < 0 && m->potPorts ? !(m->potPorts & 1) : at;
+			unsigned const port = firstPort < 0 && machine->potPorts && *machine->potPorts ? !(*machine->potPorts & 1) : at;
 			pots[port][0] = paddle(0), pots[port][1] = paddle(1);
 			uint8_t const held = (uint8_t) ((p[RETRO_DEVICE_ID_JOYPAD_A] ? C64_LEFT : 0) | (pads[1][RETRO_DEVICE_ID_JOYPAD_A] ? C64_RIGHT : 0));
 			lines[port == at ? 0 : 1] = held, lines[port == at ? 1 : 0] = 0;
-		} else if (p[RETRO_DEVICE_ID_JOYPAD_B]) {
+		} else if (p[RETRO_DEVICE_ID_JOYPAD_B] && machine == &machineC64) {
 			// A joystick's second button, which some later games have
-			pots[firstPort < 0 && m->potPorts ? !(m->potPorts & 1) : at][0] = 0;
+			pots[firstPort < 0 && machine->potPorts && *machine->potPorts ? !(*machine->potPorts & 1) : at][0] = 0;
 		}
 	}
 	machine->pots(0, pots[0][0], pots[0][1]);

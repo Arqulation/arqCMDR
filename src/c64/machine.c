@@ -121,6 +121,6 @@ const struct Machine machineC64 = {
 	.name = "C64", .key = "c64", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .claims = claims, .open = openGame,
 	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
 	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 2, .stickPort = stickPort, .pots = pots,
-	.usesPaddles = usesPaddles, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c64.drive, .state = &c64.m,
+	.usesPaddles = usesPaddles, .turned = &c64.m.turned, .potPorts = &c64.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c64.drive, .state = &c64.m,
 	.stateSize = sizeof(c64.m), .loaded = loaded, .ram = c64.m.ram, .ramSize = sizeof(c64.m.ram),
 };
