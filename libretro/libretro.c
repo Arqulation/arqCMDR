@@ -36,6 +36,7 @@ static retro_log_printf_t logger;
 static const struct Machine* const machines[] = { &machineC64, &machineVic20 };
 enum { MACHINES = sizeof(machines) / sizeof(*machines) };
 static const struct Machine* machine = &machineC64;
+const struct Machine* coreMachine(void) { return machine; }
 static bool loaded;
 static char gamePath[4096];
 static uint8_t* parts[MACHINE_PARTS_MOST];  // a cartridge's or program's files

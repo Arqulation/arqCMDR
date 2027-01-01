@@ -405,9 +405,12 @@ static bool program(struct Vic20* o) {
 }
 
 static void autostart(struct Vic20* o) {
-	enum { FRESH, LOADED, DONE };
+	enum { FRESH, LOADED, DONE, DRIVE_STARTS = 1400000 };
 	struct Vic20Machine* const m = &o->m;
 	bool const disk = o->drive.rom && o->drive.disk && !o->program && !o->deck.tape && !o->start;
+	if (disk && m->clock < DRIVE_STARTS) {
+		return;  // (the drive tests itself for a second, and doesn't listen before that)
+	}
 	if (m->started == DONE || !(o->start || o->program || o->deck.tape || disk) || !vic20Ready(o)) {
 		return;
 	}
