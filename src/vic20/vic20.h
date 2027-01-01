@@ -56,7 +56,8 @@ struct Vic20 {
 	struct Deck deck;
 	struct Drive drive;
 	const uint8_t* cart[64];   // the cartridge's ROM in each KB, NULL where it has none; the caller's
-	bool cartLate;             // it goes in once BASIC is ready, and the computer is reset
+	bool cartLate;             // it goes in once BASIC is ready, and is started without a reset
+	bool cartRam;              // it's in RAM at A000, as the program writes to it
 	unsigned start;            // the address a cartridge that doesn't start by itself is started at with SYS, or 0
 	bool autostart;
 	const uint8_t* program;    // a .prg's bytes, the caller's

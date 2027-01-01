@@ -43,7 +43,7 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] Tapes
 - [x] Disks, with the memory their first program needs
 - [x] Every cartridge in the set starts at 50 and 60 Hz: 287 of 288, the other a bad dump
-- [ ] Every cartridge answers input
+- [x] Every cartridge that starts answers the joystick, keys or paddles
 - [x] Paddles, found by themselves in the games that read them all the time
 
 ## 4. C128, Plus/4 and C16, PET

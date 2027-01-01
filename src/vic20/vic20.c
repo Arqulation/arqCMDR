@@ -166,6 +166,9 @@ static void map(struct Vic20* o) {
 	for (unsigned n = 0; n < 64; n++) {
 		if (o->cart[n] && !m->cartOut) {
 			o->reads[n] = o->cart[n], o->writes[n] = NULL;
+			if (o->cartRam && n >= 40 && n < 48) {
+				o->reads[n] = o->writes[n] = m->high + 0x400 * (n - 40);
+			}
 		}
 	}
 	// The VIC has the characters first and the computer's own RAM in its second half, as its A13 is the CPU's A15 turned over. What's on the
@@ -183,10 +186,16 @@ bool vic20Cart(struct Vic20* o, unsigned at, const uint8_t* rom, size_t size) {
 	for (size_t n = 0; n < size / KB; n++) {
 		o->cart[at / KB + n] = rom + n * KB;
 	}
-	// Two dumps start with the keyboard and the screen's editor taken as set up, which the KERNAL does only without a cartridge: on a VIC-20
-	// that has shown READY they run
+	// Three dumps take the screen's editor or the keyboard's 6522 as set up, which the KERNAL does only without a cartridge: they're for a
+	// VIC-20 that has shown READY, with no reset after it
 	uint32_t const crc = arqCrc32(rom, size);
-	o->cartLate |= crc == 0xC238527C || crc == 0x24D08856;
+	o->cartLate |= crc == 0xC238527C || crc == 0x24D08856 || crc == 0x24C56B66;
+	// One dump is a program for RAM there: it keeps a counter in itself
+	o->cartRam |= crc == 0xEEBD9D68;
+	// One says SYS 32692 in its name, a byte ahead of where its code starts
+	o->start = crc == 0x16954B5E ? 32693 : o->start;
+	// One copies itself to 1200 to 2CFF and loads programs for a PET behind that, so there's RAM for both
+	o->expansion |= crc == 0x47014455 ? VIC20_24K : 0;
 	// (One that's in a block's second half answers only there)
 	if (size < BLOCK && at % BLOCK == 0) {
 		unsigned const block = at / BLOCK * (BLOCK / KB);
@@ -348,6 +357,11 @@ void vic20Power(struct Vic20* o) {
 	memset(m, 0, sizeof(*m));
 	m->expansion = o->expansion;
 	m->cartOut = o->cartLate;
+	for (unsigned n = 40; n < 48 && o->cartRam; n++) {
+		if (o->cart[n]) {
+			memcpy(m->high + 0x400 * (n - 40), o->cart[n], 0x400);
+		}
+	}
 	// The RAM comes up with more ones than zeros where programs look, going by what real ones were found with
 	for (unsigned a = 0; a < sizeof(m->ram); a++) {
 		m->ram[a] = (a >> 1 ^ a >> 2) & 1 ? 0xFF : 0;
@@ -371,7 +385,10 @@ void vic20Power(struct Vic20* o) {
 	restart(o);
 }
 
-void vic20Reset(struct Vic20* o) { restart(o); }
+void vic20Reset(struct Vic20* o) {
+	o->m.cartOut = o->cartLate;
+	restart(o);
+}
 
 // The KERNAL's variables, as on the C64
 enum { KEYS_WAITING = 0xC6, CURSOR_OFF = 0xCC, KEYS_AT = 0x277 };
@@ -498,9 +515,12 @@ void vic20Frame(struct Vic20* o) {
 		pressPlay(o);
 	}
 	if (m->cartOut) {
-		if (vic20Ready(o)) {
+		if (o->cart[40] && vic20Ready(o)) {
 			m->cartOut = 0;
-			restart(o);
+			map(o);
+			// (As the KERNAL does it when it finds one)
+			m->cpu.s = 0xFF, m->cpu.p = (m->cpu.p | 4) & ~8;
+			m->cpu.pc = (uint16_t) (o->cart[40][0] | o->cart[40][1] << 8);
 		}
 	} else if (o->autostart) {
 		autostart(o);

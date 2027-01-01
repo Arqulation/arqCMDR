@@ -63,7 +63,7 @@ static unsigned claims(const struct MachineGame* g) {
 
 static void closeGame(void) {
 	memset(vic20.cart, 0, sizeof(vic20.cart));
-	vic20.cartLate = false;
+	vic20.cartLate = vic20.cartRam = false;
 	vic20.deck.tape = NULL, vic20.program = NULL;
 	vic20.drive.disk = NULL, vic20.drive.rom = NULL;
 	vic20.roms = (struct Vic20Roms) { 0 };
@@ -96,7 +96,7 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 		}
 		itself |= two || alone || (at == LAST && starts(p->data, p->size));
 	}
-	if (g->partCount && !itself) {
+	if (g->partCount && !itself && !vic20.start) {
 		// It's started with a SYS, which No-Intro's name says; else it's where the cartridge begins
 		const char* const sys = strstr(g->parts[0].name, "(SYS ");
 		vic20.start = sys ? (unsigned) atoi(sys + 5) : address(g->parts[0].name) ? address(g->parts[0].name) : LAST;
