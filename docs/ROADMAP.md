@@ -41,8 +41,9 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] The VIC (6560 and 6561; new in Arqulators), memory expansions and the 6522s: 67 of 67 test programs pass
 - [x] Cartridges, one file or several, and those started with a SYS
 - [x] Tapes
-- [ ] Disks, with the memory their first program needs
-- [ ] Every cartridge in the set starts and answers input, at 50 and 60 Hz
+- [x] Disks, with the memory their first program needs
+- [x] Every cartridge in the set starts at 50 and 60 Hz: 287 of 288, the other a bad dump
+- [ ] Every cartridge answers input
 - [ ] Paddles in the games that have them
 
 ## 4. C128, Plus/4 and C16, PET
