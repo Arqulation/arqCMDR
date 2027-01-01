@@ -477,8 +477,16 @@ int main(int argc, char** argv) {
 		if (replay) {
 			// Every frame is run twice from the same state, the first time for nothing
 			*kept = o->m, keptDrive = o->drive.s;
+			// (What has been written to the disk is part of a state)
+			size_t const wrote = o->drive.disk ? arqDiskChangesSize(o->drive.disk) : 0;
+			uint8_t* const changes = malloc(wrote + 1);
+			bool const has = wrote && changes && arqDiskChangesSave(o->drive.disk, changes, wrote);
 			c64Frame(o);
 			memset(&o->m, 0xA5, sizeof(o->m));
+			if (has && !arqDiskChangesLoad(o->drive.disk, changes, wrote)) {
+				puts("the disk's changes don't load");
+			}
+			free(changes);
 			o->m = *kept, o->drive.s = keptDrive;
 			c64Loaded(o);
 		}

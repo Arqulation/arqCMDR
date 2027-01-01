@@ -422,7 +422,8 @@ static void skipRounds(struct Drive* d, int64_t* ahead) {
 	const struct M6502* const c = &s->cpu;
 	uint64_t const now = (uint64_t) c->pc << 40 | (uint64_t) c->a << 32 | (uint32_t) c->x << 24 | (uint32_t) c->y << 16 | (uint32_t) c->s << 8 | c->p;
 	uint64_t const round = s->clock - i->clock;
-	if (!i->moved && now == i->cpu && i->ram == i->ramWas && round && !s->motor) {
+	// (An interrupt a 6522 has just asked for comes first)
+	if (!i->moved && now == i->cpu && i->ram == i->ramWas && round && !s->motor && !c->irq && !c->intNow && !c->intPrev) {
 		// (Not up to the end: what happens there is for the CPU to come to in its own time)
 		uint64_t const due = s->viaDue > s->clock ? s->viaDue - s->clock : 0, mine = *ahead > 0 ? (uint64_t) *ahead >> 32 : 0;
 		uint64_t const room = due < mine ? due : mine;
@@ -499,8 +500,10 @@ void driveLoaded(struct Drive* d) {
 	if (s->bitAt > s->diskAt + 64 || s->bitAt + 64 < s->diskAt) {
 		s->bitAt = s->diskAt + 64;
 	}
-	if (s->turnAt > s->diskAt + TURN + 64 || s->turnAt + 2 * TURN < s->diskAt) {
+	if (s->turnAt > s->diskAt + TURN + 64) {
 		s->turnAt = s->diskAt;
+	} else if (s->turnAt + 2 * TURN < s->diskAt) {
+		s->turnAt += (s->diskAt - s->turnAt) / TURN * TURN;  // (a long write leaves it behind, and only where in a turn that was counts)
 	}
 	if (s->swapEnds > s->clock + SWAP) {
 		s->swapEnds = 0;
@@ -522,7 +525,8 @@ void driveLoaded(struct Drive* d) {
 	if (d->disk) {
 		d->track = arqDiskTrack(d->disk, s->half, 0);
 		arqDiskLoaded(d->track, &s->at);
-		if (s->fluxAt > s->diskAt + 0x10000 || s->fluxAt + 64 < s->diskAt) {
+		// (A write leaves the surface's next turn behind, and its end looks for that anew)
+		if (!s->writes && (s->fluxAt > s->diskAt + 0x10000 || s->fluxAt + 64 < s->diskAt)) {
 			seek(d);
 		}
 	} else {
