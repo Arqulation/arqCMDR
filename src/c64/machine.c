@@ -39,7 +39,7 @@ static bool ends(const char* name, const char* ending) {
 static unsigned claims(const struct MachineGame* g) {
 	const struct MachinePart* const p = &g->parts[0];
 	if (ends(p->name, "crt")) {
-		return p->size >= 16 && !memcmp(p->data, "C128 CARTRIDGE", 14) ? 0 : 2;
+		return p->size >= 16 && (!memcmp(p->data, "C128 CART", 9) || !memcmp(p->data, "PLUS4 CART", 10) || !memcmp(p->data, "C16 CART", 8)) ? 0 : 2;
 	}
 	if (ends(p->name, "t64")) {
 		return 2;

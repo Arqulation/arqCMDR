@@ -72,6 +72,8 @@ void plus4Key(struct Plus4* o, enum C64Key key, bool held);
 enum Plus4Extra { PLUS4_ESCAPE, PLUS4_UP, PLUS4_DOWN, PLUS4_LEFT, PLUS4_RIGHT, PLUS4_HELP };
 void plus4Extra(struct Plus4* o, enum Plus4Extra key, bool held);
 void plus4Pads(struct Plus4* o, uint8_t first, uint8_t second);
+// Puts a cartridge in (struct Plus4Roms has the caller's copy, of 32 KB), or says no for one that's cut short or banked
+bool plus4Cartridge(struct Plus4* o, const uint8_t* data, size_t size, uint8_t* copy);
 // The address a program's file name says it starts at, as in [SYS4109] or [G3000] (in hexadecimal), or 0
 unsigned plus4StartIn(const char* name);
 // The port of the joystick the program uses, from 0: the first, until it's seen to read the second more

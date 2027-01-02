@@ -45,7 +45,7 @@ A cartridge for the C128's own mode is a `.crt`, or a plain ROM file (`.bin`) of
 
 ## Plus/4 and C16
 
-They run tapes, disks and programs, and no cartridges yet. A program that RUN doesn't start is started at the address in its name, as `[SYS5389]` or
+They run tapes, disks, programs, and cartridges of up to 32 KB: a `.crt`, or a plain ROM file (`.bin`) in the folder `plus4` or `c16`. A program that RUN doesn't start is started at the address in its name, as `[SYS5389]` or
 `[G3000]`. In the folder `c16` a game gets 64 KB, which many of them want. The few that need the C16's own 16 KB run with "Computer" on "C16 with 16 KB".
 
 ## Controls

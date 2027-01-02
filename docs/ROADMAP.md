@@ -54,6 +54,6 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] The C128's cartridges, as files to open
 - [ ] The 8563 where a program changes it in the middle of the picture
 - [ ] Memory expansions
-- [x] The Plus/4 and the C16: the TED, and their tapes, programs and 1541 disks
-- [ ] Their cartridges, and the 1551
+- [x] The Plus/4 and the C16: the TED, and their cartridges, tapes, programs and 1541 disks
+- [ ] The 1551
 - [ ] The PET

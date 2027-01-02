@@ -90,6 +90,12 @@ int main(int argc, char** argv) {
 		}
 		if (!strcmp(dot, ".prg")) {
 			o.program = data, o.programSize = size;
+		} else if (!strcmp(dot, ".crt") || !strcmp(dot, ".bin")) {
+			static uint8_t cartridge[0x8000];
+			if (!plus4Cartridge(&o, data, size, cartridge)) {
+				printf("not a cartridge\n");
+				return 2;
+			}
 		} else if (!strcmp(dot, ".tap")) {
 			tape = arqTapeOpen(data, size);
 		} else {

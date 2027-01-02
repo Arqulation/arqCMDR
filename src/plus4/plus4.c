@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "plus4.h"
+#include "../c128/rom.h"
 #include "start.h"
 
 #include <stdlib.h>
@@ -321,6 +322,20 @@ static bool program(struct Plus4* o) {
 		o->m.ram[ends[n]] = (uint8_t) end;
 		o->m.ram[ends[n] + 1] = (uint8_t) (end >> 8);
 	}
+	return true;
+}
+
+bool plus4Cartridge(struct Plus4* o, const uint8_t* data, size_t size, uint8_t* copy) {
+	enum { FIRST = 2 };  // (after BASIC and the built-in programs)
+	if (!c128RomOpen(data, size, copy)) {
+		return false;
+	}
+	// (Most have nothing in the upper half)
+	bool upper = false;
+	for (size_t n = PLUS4_ROM_SIZE; n < C128_ROM_SIZE && size > PLUS4_ROM_SIZE; n++) {
+		upper |= copy[n] != 0xFF;
+	}
+	o->roms.low[FIRST] = copy, o->roms.high[FIRST] = upper ? copy + PLUS4_ROM_SIZE : NULL;
 	return true;
 }
 

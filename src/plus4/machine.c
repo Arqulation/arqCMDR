@@ -7,6 +7,7 @@
 #include "machine.h"
 #include "palette.h"
 #include "plus4.h"
+#include "../c128/rom.h"
 #include "t64.h"
 
 #include <stdlib.h>
@@ -14,6 +15,7 @@
 #include <strings.h>
 
 static struct Plus4 plus4;
+static uint8_t cartridge[C128_ROM_SIZE];
 static uint8_t* unpacked;          // a .t64's program
 static const uint8_t* kernals[2];  // PAL's and NTSC's
 
@@ -48,6 +50,9 @@ static unsigned itsProgram(const uint8_t* data, size_t size) {
 
 static unsigned claims(const struct MachineGame* g) {
 	const struct MachinePart* const p = &g->parts[0];
+	if (ends(p->name, "crt") || ends(p->name, "bin")) {
+		return plus4RomIs(p->data, p->size) ? 3 : 0;
+	}
 	if (ends(p->name, "t64")) {
 		size_t size = 0;
 		uint8_t* const first = t64Program(p->data, p->size, &size);
@@ -88,6 +93,11 @@ static bool openEither(const struct MachineGame* g, const char** wrong, bool sma
 			plus4.program = p->data, plus4.programSize = p->size;
 		} else if (ends(p->name, "t64") && (unpacked = t64Program(p->data, p->size, &plus4.programSize))) {
 			plus4.program = unpacked;
+		} else if ((ends(p->name, "crt") || ends(p->name, "bin")) && plus4RomIs(p->data, p->size)) {
+			if (!plus4Cartridge(&plus4, p->data, p->size, cartridge)) {
+				*wrong = "the cartridge's file is damaged, or of a kind that isn't known";
+				return false;
+			}
 		} else {
 			*wrong = "this isn't a program for the Plus/4 or the C16";
 			return false;
