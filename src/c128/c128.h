@@ -39,6 +39,7 @@
 #define c64Type c128Type
 #define c64Loaded c128Loaded
 
+#include "drive71.h"
 #include "mmu.h"
 #include "vdc.h"
 #include "z80.h"

@@ -6,6 +6,7 @@
 // ROMS is a folder with basic64, kernal64, chargen, basiclo, basichi, kernal and maybe dos1541. A .prg is loaded, others go in the drive.
 // -n: NTSC. -s: a picture every so many frames. -e ends with what a test program writes to D7FF; -h prints a hash of all pictures and sound.
 // -w starts it with the 80-column screen.
+// -4 gives the drive the 1541's DOS.
 // -i lists the addresses it waits at.
 // -t types a line at frame 250 (/ is Return). -k holds a key by its number in enum C64Key, -K one in enum C128Key. -l saves and loads the state before every frame.
 // The text on its 40-column screen is printed at the end.
@@ -104,7 +105,7 @@ int main(int argc, char** argv) {
 	}
 	const char *name = "c128", *type = NULL;
 	unsigned frames = 300, every = 0, keys[32][4], keyCount = 0;
-	bool ends = false, hashes = false, keeps = false, wide = false, idle = false;
+	bool ends = false, hashes = false, keeps = false, wide = false, old = false, idle = false;
 	for (int i = 2; i < argc; i++) {
 		const char* const a = argv[i];
 		if (a[0] != '-') {
@@ -126,6 +127,7 @@ int main(int argc, char** argv) {
 		case 'e': ends = true; break;
 		case 'h': hashes = true; break;
 		case 'l': keeps = true; break;
+		case '4': old = true; break;
 		case 'w': wide = true; break;
 		case 'i': idle = true; break;
 		case 'f': frames = (unsigned) atoi(argv[++i]); break;
@@ -146,7 +148,15 @@ int main(int argc, char** argv) {
 	o.roms.basicLow = rom(argv[1], "basiclo", C128_BASIC_SIZE);
 	o.roms.basicHigh = rom(argv[1], "basichi", C128_BASIC_SIZE);
 	o.roms.kernal128 = rom(argv[1], "kernal", C128_KERNAL_SIZE);
-	o.drive.rom = o.drive.disk ? rom(argv[1], "dos1541", DRIVE_ROM_SIZE) : NULL;
+	o.drive.rom = o.drive.disk && !old ? rom(argv[1], "dos1571", DRIVE_1571_ROM_SIZE) : NULL;
+	if (o.drive.disk && !o.drive.rom) {
+		static uint8_t twice[DRIVE_1571_ROM_SIZE];
+		const uint8_t* const dos = rom(argv[1], "dos1541", DRIVE_ROM_SIZE);
+		if (dos) {
+			memcpy(twice, dos, DRIVE_ROM_SIZE), memcpy(twice + DRIVE_ROM_SIZE, dos, DRIVE_ROM_SIZE);
+			o.drive.rom = twice;
+		}
+	}
 	if (!c128Runs(&o)) {
 		return 2;
 	}

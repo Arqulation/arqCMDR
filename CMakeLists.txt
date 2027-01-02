@@ -30,7 +30,7 @@ endif()
 add_subdirectory(arqulators)
 
 add_library(arq_cmdr STATIC src/c64/c64.c src/c64/cart.c src/c64/drive.c src/c64/keep.c src/c64/start.c src/c64/t64.c src/c64/machine.c
-	src/vic20/vic20.c src/vic20/machine.c src/c128/c128.c src/c128/machine.c src/c128/mmu.c src/deck.c src/palette.c)
+	src/vic20/vic20.c src/vic20/machine.c src/c128/c128.c src/c128/machine.c src/c128/mmu.c src/c128/drive71.c src/deck.c src/palette.c)
 target_include_directories(arq_cmdr PUBLIC src src/c64 src/vic20 src/c128)
 target_link_libraries(arq_cmdr PUBLIC arqulators-m6502 arqulators-z80 arqulators-m6522 arqulators-floppy arqulators-cia arqulators-vic2 arqulators-vic arqulators-vdc arqulators-sid arqulators-tape arqulators-common m)
 target_compile_options(arq_cmdr PRIVATE -O3 -falign-functions=64)

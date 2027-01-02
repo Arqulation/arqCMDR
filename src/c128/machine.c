@@ -14,7 +14,7 @@
 static struct C128 c128;
 bool c128Wide;
 
-enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, ROMS };
+enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, DOS_1541, ROMS };
 static const struct MachineRom roms[ROMS] = {
 	// (A C128's BASIC and KERNAL for C64 mode are the C64's own)
 	{ "the C64's BASIC (basic-901226-01.bin)", C64_BASIC_SIZE, true,
@@ -29,6 +29,8 @@ static const struct MachineRom roms[ROMS] = {
 		{ { "basichi-318019-04.bin", 0x6E2C91A7 }, { "basic.318019-04.bin", 0x6E2C91A7 }, { "318019-04.u34", 0x6E2C91A7 }, { "basichi", 0x6E2C91A7 }, { NULL, 0 } } },
 	{ "the C128's KERNAL (kernal-318020-05.bin)", C128_KERNAL_SIZE, true,
 		{ { "kernal-318020-05.bin", 0xBA456B8E }, { "kernal.318020-05.bin", 0xBA456B8E }, { "318020-05.u35", 0xBA456B8E }, { "kernal", 0xBA456B8E }, { NULL, 0 } } },
+	{ "the 1571's DOS (dos1571-310654-05.bin)", DRIVE_1571_ROM_SIZE, false,
+		{ { "dos1571-310654-05.bin", 0x5755BAE3 }, { "1571-rom.310654-05.bin", 0x5755BAE3 }, { "310654-05.u2", 0x5755BAE3 }, { "dos1571", 0x5755BAE3 }, { "1571", 0x5755BAE3 }, { NULL, 0 } } },
 	{ "the 1541's DOS (dos1541-325302-01+901229-05.bin)", DRIVE_ROM_SIZE, false,
 		{ { "dos1541-325302-01+901229-05.bin", 0x57224CDE }, { "dos1541", 0x57224CDE }, { "1541", 0x57224CDE }, { NULL, 0 } } },
 };
@@ -59,7 +61,13 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 	c128.roms = (struct C128Roms) { .basic = g->roms[BASIC], .kernal = g->roms[KERNAL], .chars = g->roms[CHARS], .basicLow = g->roms[BASIC_LOW],
 		.basicHigh = g->roms[BASIC_HIGH], .kernal128 = g->roms[KERNAL_128] };
 	if (g->disk) {
-		c128.drive.rom = g->roms[DOS];
+		// (Without its own DOS the 1571 takes the 1541's, which is in the upper half of where it has that)
+		static uint8_t twice[DRIVE_1571_ROM_SIZE];
+		if (!g->roms[DOS] && g->roms[DOS_1541]) {
+			memcpy(twice, g->roms[DOS_1541], DRIVE_ROM_SIZE);
+			memcpy(twice + DRIVE_ROM_SIZE, g->roms[DOS_1541], DRIVE_ROM_SIZE);
+		}
+		c128.drive.rom = g->roms[DOS] ? g->roms[DOS] : twice;
 		c128.drive.disk = g->disk;
 	} else if (g->partCount) {
 		const struct MachinePart* const p = &g->parts[0];
@@ -153,13 +161,15 @@ static void pots(unsigned port, uint8_t x, uint8_t y) { c128Pots(&c128, port, x,
 static bool usesPaddles(void) { return c128UsesPaddles(&c128); }
 static void insertTape(const struct ArqTape* tape) { c128Tape(&c128, tape); }
 static bool tapeRuns(void) { return c128TapeRuns(&c128); }
+static void flushDrive(void) { driveFlush(&c128.drive); }
 static void insertDisk(struct ArqDisk* disk) { c128Disk(&c128, disk); }
 static void loaded(void) { c128Loaded(&c128); }
 
 const struct Machine machineC128 = {
-	.name = "C128", .key = "c128", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .claims = claims, .open = openGame,
+	.name = "C128", .key = "c128", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .driveRomOr = DOS_1541, .claims = claims, .open = openGame,
 	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
 	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 2, .stickPort = stickPort, .pots = pots,
-	.usesPaddles = usesPaddles, .sid = &c128.m.sid, .turned = &c128.m.turned, .potPorts = &c128.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c128.drive, .state = &c128.m,
+	.usesPaddles = usesPaddles, .sid = &c128.m.sid, .turned = &c128.m.turned, .potPorts = &c128.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c128.drive.s, .driveSize = sizeof(c128.drive.s), .driveMotor = &c128.drive.s.motor,
+	.driveFlush = flushDrive, .state = &c128.m,
 	.stateSize = sizeof(c128.m), .loaded = loaded, .ram = c128.m.ram, .ramSize = sizeof(c128.m.ram),
 };

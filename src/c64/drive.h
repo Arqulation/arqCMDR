@@ -7,19 +7,31 @@
 // Commodore's 1541 disk drive, whole: its own 6502 at 1 MHz with 2 KB of RAM and its 16 KB of DOS, two 6522s, and the head over the
 // disk's surface with the counters that make bits of what it hears, from the 1541's service manual ("The Serial Interface" to "Read/Write
 // Control Logic").
+//
+// With DRIVE_IS_1571 it's the 1571 (src/c128/drive71.h): the same with a head on each side, 32 KB of DOS, a clock of 1 or 2 MHz, and a CIA that sends and
+// takes whole bytes over the serial bus. That one's from its own service manual.
 
 #include "disk.h"
 #include "m6502.h"
 #include "m6522.h"
+#if DRIVE_IS_1571
+#include "cia.h"
+#include "wd179x.h"
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-enum { DRIVE_ROM_SIZE = 0x4000 };
+#ifndef DRIVE_SERIAL
+#define DRIVE_SERIAL
+enum { DRIVE_ROM_SIZE = 0x4000, DRIVE_1571_ROM_SIZE = 0x8000 };
 
 // The serial bus's lines that something pulls low
 enum { SERIAL_ATN = 1, SERIAL_CLOCK = 2, SERIAL_DATA = 4 };
+// The fast clock's line as it was after each time it changed, and what DATA had then
+enum { FAST_CLOCK = 1, FAST_DATA = 2 };
+#endif
 
 // What a save state keeps: plain bytes, with no pointers. (The disk's changed tracks are kept apart: arqDiskChangesSave.)
 struct DriveState {
@@ -49,6 +61,18 @@ struct DriveState {
 	uint8_t bus;
 	uint8_t out[512];          // bits written and not yet on the disk
 	uint8_t ram[0x800];
+#if DRIVE_IS_1571
+	struct Cia cia;
+	struct Wd179x wd;
+	uint64_t time;             // in half microseconds since power: clock counts cycles, of which it has one or two in a microsecond
+	uint64_t ciaAt;            // how far the CIA has been run, in cycles
+	uint64_t wdAt;             // the same for the WD1770, in time
+	uint8_t fast;              // it runs at 2 MHz
+	uint8_t side;
+	uint8_t sends;             // the CIA's serial port drives the bus
+	uint8_t byteWaits;         // at 2 MHz: the last byte's line is still low
+	uint8_t edges[64], edgeCount;  // what the CIA has sent and the computer has not yet seen (driveEdges)
+#endif
 };
 
 // Where the drive's program was, to see it come round (drive.c, skipRounds). A save state needs none of it.
@@ -60,11 +84,11 @@ struct DriveIdle {
 struct Drive {
 	struct DriveState s;
 	struct DriveIdle idle;
-	const uint8_t* rom;        // DRIVE_ROM_SIZE bytes; NULL when there's no drive
+	const uint8_t* rom;        // DRIVE_ROM_SIZE bytes, or DRIVE_1571_ROM_SIZE; NULL when there's no drive
 	struct ArqDisk* disk;      // the caller's, NULL for none
 	bool locked;               // the disk's notch is covered
 	const struct ArqDiskTrack* track;
-	uint64_t ratio;            // its cycles in one of the computer's, times 2^32
+	uint64_t ratio;            // its microseconds in one of the computer's cycles, times 2^32
 };
 
 void drivePower(struct Drive* d, double computerHz);
@@ -77,6 +101,12 @@ void driveRun(struct Drive* d, uint64_t cycles, bool looks);
 void driveLines(struct Drive* d, uint8_t low);
 uint8_t drivePulls(const struct Drive* d);
 bool driveLight(const struct Drive* d);
+#if DRIVE_IS_1571
+// The computer's fast serial port has sent this
+void driveFast(struct Drive* d, const uint8_t* edges, unsigned count);
+// What the drive's has since the last time
+unsigned driveEdges(struct Drive* d, uint8_t out[64]);
+#endif
 // Puts what has been written on the disk, before a save state is made of it
 void driveFlush(struct Drive* d);
 // Call after d->s, and then the disk's changes, are put back from a save state

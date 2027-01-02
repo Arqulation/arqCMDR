@@ -56,7 +56,7 @@ struct Machine {
 	const struct MachineRom* roms;
 	unsigned romCount;
 	unsigned tape;                // its number in a .tap (enum ArqTapeComputer)
-	unsigned driveRom;            // which of them is the disk drive's
+	unsigned driveRom, driveRomOr;  // which of them is the disk drive's, and one that does as well
 	// Whether a cartridge or a program is for it, by its ending and bytes: 0 no, 1 it may be, 2 it is
 	unsigned (*claims)(const struct MachineGame* game);
 	// False with *wrong set, if the game isn't one it can run
@@ -85,7 +85,10 @@ struct Machine {
 	void (*insertTape)(const struct ArqTape* tape);
 	bool (*tapeRuns)(void);
 	void (*insertDisk)(struct ArqDisk* disk);
-	struct Drive* drive;
+	void* drive;                  // its disk drive's state, which is saved apart
+	size_t driveSize;
+	const uint8_t* driveMotor;    // whether that turns
+	void (*driveFlush)(void);
 	void* state;                  // what's saved, but for the drive's
 	size_t stateSize;
 	void (*loaded)(void);

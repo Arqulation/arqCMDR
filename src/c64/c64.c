@@ -165,7 +165,27 @@ static void ciaLines(struct C64Machine* m, unsigned n) {
 	}
 }
 
+#if C64_IS_128
+// The first CIA's serial port is on the serial bus while the MMU has that turned outwards
+static bool sendsFast(const struct C64Machine* m) { return m->mmu.mode & MMU_FAST_OUT && !(m->mmu.mode & MMU_C64) && m->cia[0].cra & 0x40; }
+
+static void ciaSending(struct C64Machine* m) {
+	for (; m->ciaAt[0] < m->clock; m->ciaAt[0]++) {
+		uint8_t const was = m->cia[0].cntOut;
+		ciaRun(&m->cia[0], 1);
+		if (m->cia[0].cntOut != was && m->edgeCount < sizeof(m->edges)) {
+			m->edges[m->edgeCount++] = (uint8_t) ((m->cia[0].cntOut ? FAST_CLOCK : 0) | (m->cia[0].spOut ? FAST_DATA : 0));
+		}
+	}
+}
+#endif
+
 static void ciaSync(struct C64Machine* m, unsigned n) {
+#if C64_IS_128
+	if (!n && sendsFast(m)) {
+		ciaSending(m);
+	}
+#endif
 	if (m->clock > m->ciaAt[n]) {
 		ciaRun(&m->cia[n], (uint32_t) (m->clock - m->ciaAt[n]));
 		m->ciaAt[n] = m->clock;
@@ -337,13 +357,41 @@ static void keysChanged(struct C64* o) {
 
 // The serial bus: anyone can pull its lines low. The drive is run only as far as the computer has come each time that one looks at
 // them or changes them.
+#if C64_IS_128
+// What the drive has sent over the fast lines. (It comes a few cycles late, as the drive is only run when the computer looks; and each waits for the
+// other's answer after a byte)
+static void fastComes(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	uint8_t edges[64];
+	unsigned const count = driveEdges(&o->drive, edges);
+	if (!count || m->mmu.mode & (MMU_FAST_OUT | MMU_C64)) {
+		return;
+	}
+	for (unsigned n = 0; n < count; n++) {
+		ciaSp(&m->cia[0], edges[n] & FAST_DATA);
+		ciaCnt(&m->cia[0], edges[n] & FAST_CLOCK);
+	}
+	ciaPlan(m, 0);
+	findDue(o);
+}
+#endif
+
 static void serialLines(struct C64* o, bool looks) {
 	struct C64Machine* const m = &o->m;
 	uint8_t const out = (uint8_t) (m->cia[1].pra & m->cia[1].ddra);
 	uint8_t low = (uint8_t) ((out & 8 ? SERIAL_ATN : 0) | (out & 0x10 ? SERIAL_CLOCK : 0) | (out & 0x20 ? SERIAL_DATA : 0));
 	if (o->drive.rom) {
+#if C64_IS_128
+		ciaSync(m, 0);
+		low |= sendsFast(m) && !m->cia[0].spOut ? SERIAL_DATA : 0;
+#endif
 		driveRun(&o->drive, m->clock - m->driveAt, looks);
 		m->driveAt = m->clock;
+#if C64_IS_128
+		driveFast(&o->drive, m->edges, m->edgeCount);
+		m->edgeCount = 0;
+		fastComes(o);
+#endif
 		driveLines(&o->drive, low);
 		low |= drivePulls(&o->drive);
 	}
@@ -448,6 +496,11 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 		} else if (n && reg == CIA_PRA && o->drive.rom) {
 			serialLines(o, true);
 		}
+#if C64_IS_128
+		if (!n && (reg == CIA_ICR || reg == CIA_SDR) && o->drive.rom && !is64(o)) {
+			serialLines(o, true);
+		}
+#endif
 		uint8_t v = ciaRead(&m->cia[n], reg);
 		if (!n && reg <= CIA_PRB) {
 			v &= reg ? m->cia[0].inB : m->cia[0].inA;  // (a line pulled low is low, though the chip drives it high)
@@ -1048,6 +1101,7 @@ void c64Loaded(struct C64* o) {
 #if C64_IS_128
 	mmuLoaded(&m->mmu);
 	vdcLoaded(&m->vdc);
+	m->edgeCount = m->edgeCount <= sizeof(m->edges) ? m->edgeCount : 0;
 	m->vdcAt = m->vdcAt > m->clock || m->clock - m->vdcAt > 0x10000 ? m->clock : m->vdcAt;
 	zBoard = o;
 	z80Loaded();

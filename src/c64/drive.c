@@ -2,7 +2,11 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+#if DRIVE_IS_1571
+#include "drive71.h"
+#else
 #include "drive.h"
+#endif
 
 #include <string.h>
 
@@ -13,6 +17,24 @@ enum { STEPS = 3, MOTOR = 4, LIGHT = 8, UNLOCKED = 0x10, SPEED_SHIFT = 5, NO_SYN
 // Where the DOS formats a track
 enum { FORMAT = 0xFAC7, FORMAT_ENDS = 0xFE00 };
 #define NEVER UINT64_MAX
+
+// The time in microseconds and in 16ths of one, and how many 2^-32ths of one a cycle is, as a shift
+#if DRIVE_IS_1571
+enum { TWO_SIDES = 1, ROM_MASK = 0x7FFF, DIRECTION = 2, SIDE = 4, FAST = 0x20 };
+enum { FIRST_TRACK = 1, NO_BYTE = 0x80, CIA_SERIAL_OUT = 0x40 };
+#define MICROS(s) ((s)->time >> 1)
+#define TICKS(s) ((s)->time << 3)
+#define CYCLE_SHIFT(s) ((s)->fast ? 31 : 32)
+#define HEAD(s) ((s)->side)
+static uint8_t sensesIn(const struct Drive* d);
+static void sensesOut(struct Drive* d, uint8_t v);
+#else
+enum { TWO_SIDES = 0, ROM_MASK = 0x3FFF };
+#define MICROS(s) ((s)->clock)
+#define TICKS(s) ((s)->clock << 4)
+#define CYCLE_SHIFT(s) 32
+#define HEAD(s) 0
+#endif
 
 // --- The 6522s
 
@@ -25,6 +47,10 @@ static void writeLine(struct Drive* d, unsigned level);
 #define M6522_NAME(x) viaSerial##x
 #define M6522_BUS struct Drive
 #define M6522_PORT_B_IN(d) serialIn(d)
+#if DRIVE_IS_1571
+#define M6522_PORT_A_IN(d) sensesIn(d)
+#define M6522_PORT_A_OUT(d, v, at) sensesOut(d, v)
+#endif
 #include "m6522.inc"
 #undef M6522_NAME
 #undef M6522_BUS
@@ -44,17 +70,44 @@ static void writeLine(struct Drive* d, unsigned level);
 #define M6522_CB2_OUT(d, l, at) writeLine(d, l)
 #include "m6522.inc"
 
+#if DRIVE_IS_1571
+// While its serial port sends, each change of the clock's line is noted
+static void ciaCatchUp(struct DriveState* s) {
+	uint64_t left = s->clock - s->ciaAt;
+	s->ciaAt = s->clock;
+	if (!(s->sends && s->cia.cra & CIA_SERIAL_OUT)) {
+		ciaRun(&s->cia, (uint32_t) left);
+		return;
+	}
+	for (; left; left--) {
+		uint8_t const was = s->cia.cntOut;
+		ciaRun(&s->cia, 1);
+		if (s->cia.cntOut != was && s->edgeCount < sizeof(s->edges)) {
+			s->edges[s->edgeCount++] = (uint8_t) ((s->cia.cntOut ? FAST_CLOCK : 0) | (s->cia.spOut ? FAST_DATA : 0));
+		}
+	}
+}
+#endif
+
 static void viaPlan(struct Drive* d) {
 	struct DriveState* const s = &d->s;
 	int const a = viaSerialNextEvent(&s->via[0]), b = viaDiskNextEvent(&s->via[1]);
 	s->viaDue = s->viaAt + (uint64_t) (a < b ? a : b);
 	s->cpu.irq = (uint8_t) (viaSerialIrq(&s->via[0]) | viaDiskIrq(&s->via[1]) << 1);
+#if DRIVE_IS_1571
+	uint32_t const next = ciaNext(&s->cia);
+	s->viaDue = next != UINT32_MAX && s->ciaAt + next < s->viaDue ? s->ciaAt + next : s->viaDue;
+	s->cpu.irq |= (uint8_t) (s->cia.irq << 2);
+#endif
 }
 
 static void viaSync(struct Drive* d) {
 	struct DriveState* const s = &d->s;
 	int const n = (int) (s->clock - s->viaAt);
 	s->viaAt = s->clock;
+#if DRIVE_IS_1571
+	ciaCatchUp(s);
+#endif
 	if (n > 0) {
 		viaSerialRun(d, &s->via[0], n);
 		viaDiskRun(d, &s->via[1], n);
@@ -70,7 +123,11 @@ uint8_t drivePulls(const struct Drive* d) {
 	uint8_t const b = viaSerialOutB(&d->s.via[0]);
 	// (ATN pulls DATA low by itself, until the drive's answer, bit 4, is the same as it)
 	bool const atn = d->s.lines & SERIAL_ATN, answer = b >> 4 & 1;
-	return (uint8_t) ((b & 8 ? SERIAL_CLOCK : 0) | (b & 2 || atn != answer ? SERIAL_DATA : 0));
+	bool data = b & 2 || atn != answer;
+#if DRIVE_IS_1571
+	data |= d->s.sends && d->s.cia.cra & CIA_SERIAL_OUT && !d->s.cia.spOut;
+#endif
+	return (uint8_t) ((b & 8 ? SERIAL_CLOCK : 0) | (data ? SERIAL_DATA : 0));
 }
 
 static uint8_t serialIn(const struct Drive* d) {
@@ -89,6 +146,35 @@ void driveLines(struct Drive* d, uint8_t low) {
 	}
 }
 
+#if DRIVE_IS_1571
+void driveFast(struct Drive* d, const uint8_t* edges, unsigned count) {
+	struct DriveState* const s = &d->s;
+	if (!d->rom || s->sends || !count) {
+		return;
+	}
+	viaSync(d);
+	for (unsigned n = 0; n < count; n++) {
+		ciaSp(&s->cia, edges[n] & FAST_DATA);
+		ciaCnt(&s->cia, edges[n] & FAST_CLOCK);
+	}
+	d->idle.moved = true;
+	viaPlan(d);
+}
+
+unsigned driveEdges(struct Drive* d, uint8_t out[64]) {
+	struct DriveState* const s = &d->s;
+	unsigned const count = s->edgeCount;
+	memcpy(out, s->edges, count);
+	s->edgeCount = 0;
+	return count;
+}
+
+// Port A of the serial bus's 6522: the sensor of the first track, which pulls its line low there, and the line that a byte from the disk pulls low
+static uint8_t sensesIn(const struct Drive* d) {
+	return (uint8_t) (0xFF & ~(d->s.half ? 0 : FIRST_TRACK) & ~(d->s.byteWaits ? NO_BYTE : 0));
+}
+#endif
+
 // --- The disk
 
 static uint32_t cellTicks(const struct DriveState* s) { return 4u * (16 - s->speed); }
@@ -99,7 +185,7 @@ static uint8_t diskIn(const struct Drive* d) {
 	// (The originals of many games have no notch, and one starts formatting its own to see that it can't. Others save on theirs, and an
 	// image doesn't tell: so an original's is covered just for the DOS's format)
 	bool const formats = d->s.cpu.pc >= FORMAT && d->s.cpu.pc < FORMAT_ENDS;
-	bool const locked = d->s.clock < d->s.swapEnds || (d->disk && (d->locked || (formats && arqDiskSurface(d->disk))));
+	bool const locked = MICROS(&d->s) < d->s.swapEnds || (d->disk && (d->locked || (formats && !TWO_SIDES && arqDiskSurface(d->disk))));
 	return (uint8_t) (0x6F | (locked ? 0 : UNLOCKED) | (synced(&d->s) ? 0 : NO_SYNC));
 }
 
@@ -129,7 +215,7 @@ static void seek(struct Drive* d) {
 		s->fluxAt = NEVER;
 		return;
 	}
-	d->track = arqDiskTrack(d->disk, s->half, 0);
+	d->track = arqDiskTrack(d->disk, s->half, HEAD(s));
 	// (turnAt is the next turn's once its last cell has been read)
 	uint64_t const into = (s->diskAt + TURN - s->turnAt % TURN) % TURN;
 	s->turnAt = s->diskAt >= into ? s->diskAt - into : 0;
@@ -142,9 +228,9 @@ void driveFlush(struct Drive* d) {
 	if (s->outBits && d->disk && !d->locked) {
 		uint32_t const from = (uint32_t) ((s->outFrom + TURN - s->turnAt % TURN) % TURN);
 		uint32_t const length = s->outBits * cellTicks(s);
-		arqDiskWrite(d->disk, s->half, 0, (uint32_t) ((uint64_t) from * NS_NUMBER / NS_OVER), s->out, s->outBits,
+		arqDiskWrite(d->disk, s->half, HEAD(s), (uint32_t) ((uint64_t) from * NS_NUMBER / NS_OVER), s->out, s->outBits,
 			(uint32_t) ((uint64_t) length * NS_NUMBER / NS_OVER));
-		d->track = arqDiskTrack(d->disk, s->half, 0);
+		d->track = arqDiskTrack(d->disk, s->half, HEAD(s));
 	}
 	s->outBits = 0;
 	memset(s->out, 0, sizeof(s->out));
@@ -158,6 +244,13 @@ void driveFlush(struct Drive* d) {
 // A byte is whole: the 6502's overflow flag is set through its SO pin while CA2 lets that through, and CA1 falls
 static void byteReady(struct Drive* d) {
 	struct DriveState* const s = &d->s;
+#if DRIVE_IS_1571
+	// (At 2 MHz the line stays low until the CPU comes to that 6522, and one more byte doesn't change it)
+	if (s->byteWaits) {
+		return;
+	}
+	s->byteWaits = s->fast;
+#endif
 	if (viaDiskOutCa2(&s->via[1])) {
 		s->cpu.p |= FLAG_V;
 	}
@@ -235,6 +328,14 @@ static __attribute__((noinline)) void diskRun(struct Drive* d, uint64_t until) {
 	s->diskAt = until;
 }
 
+#if DRIVE_IS_1571
+// The WD1770 has what it reads and writes only from disks in its own code
+static struct Wd179xDrives wdDrives(const struct Drive* d) {
+	bool const its = d->disk && arqDiskKind(d->disk) != ARQ_DISK_GCR;
+	return (struct Wd179xDrives) { .disk = { its ? d->disk : NULL }, .protect = { d->locked }, .heads = { 2 }, .cylinders = ARQ_DISK_CYLINDERS / 2, .kind = WD179X_1770 };
+}
+#endif
+
 static uint64_t diskDue(const struct DriveState* s) {
 	return !s->motor ? NEVER : !s->writes && s->fluxAt < s->bitAt ? s->fluxAt : s->bitAt;
 }
@@ -255,14 +356,14 @@ static void diskOut(struct Drive* d, uint8_t v) {
 		// sector. The DOS holds each for 15, and games' loaders for 2 or more)
 		enum { QUICK = 1000, LATE = 10000 };
 		driveFlush(d);
-		if (s->stepped && s->clock - s->stepped < QUICK) {
+		if (s->stepped && MICROS(s) - s->stepped < QUICK) {
 			s->half = (uint8_t) (s->half - s->moved);
-			s->settles = (s->clock + LATE) << 4;
+			s->settles = TICKS(s) + (LATE << 4);
 		}
 		unsigned const by = (coils - s->half) & STEPS;
 		s->moved = by == 1 && s->half < ARQ_DISK_CYLINDERS - 1 ? 1 : by == 3 && s->half > 0 ? -1 : 0;
 		s->half = (uint8_t) (s->half + s->moved);
-		s->stepped = s->clock;
+		s->stepped = MICROS(s);
 		s->coils = coils;
 		seek(d);
 	}
@@ -281,6 +382,40 @@ static void writeLine(struct Drive* d, unsigned level) {
 	}
 }
 
+#if DRIVE_IS_1571
+static void wdSync(struct Drive* d) {
+	struct DriveState* const s = &d->s;
+	struct Wd179xDrives const drives = wdDrives(d);
+	for (uint64_t left = (s->time - s->wdAt) * 500; left;) {
+		uint32_t const part = left < 1000000000 ? (uint32_t) left : 1000000000;
+		wd179xRun(&s->wd, &drives, part);
+		left -= part;
+	}
+	s->wdAt = s->time;
+	// (Nothing but the CPU moves its head, and the disk turns with the drive's own motor)
+	s->wd.cylinder[0] = s->half / 2;
+}
+
+static void sensesOut(struct Drive* d, uint8_t v) {
+	struct DriveState* const s = &d->s;
+	// (An input's line goes high)
+	uint8_t const side = v >> 2 & 1, fast = v >> 5 & 1;
+	s->sends = (v & DIRECTION) != 0;
+	if (fast != s->fast) {
+		s->fast = fast;
+		s->byteWaits = 0;
+	}
+	if (side != s->side) {
+		diskRun(d, TICKS(s));
+		driveFlush(d);
+		wdSync(d);
+		s->side = side;
+		wd179xSelect(&s->wd, 0, side);
+		seek(d);
+	}
+}
+#endif
+
 // --- The CPU's bus
 
 // Each byte of the RAM's part in a sum that tells whether it's all as it was
@@ -289,8 +424,11 @@ static inline uint64_t mixed(unsigned a) { return (a * 2 + 1) * UINT64_C(0x9E377
 static inline void cycle(struct Drive* d) {
 	struct DriveState* const s = &d->s;
 	s->clock++;
-	if (diskDue(s) <= s->clock << 4) {
-		diskRun(d, s->clock << 4);
+#if DRIVE_IS_1571
+	s->time += s->fast ? 1 : 2;
+#endif
+	if (diskDue(s) <= TICKS(s)) {
+		diskRun(d, TICKS(s));
 	}
 	if (s->clock >= s->viaDue) {
 		viaSync(d);
@@ -298,19 +436,59 @@ static inline void cycle(struct Drive* d) {
 	}
 }
 
+#if DRIVE_IS_1571
+// The WD1770 from 2000 and the CIA from 4000
+static uint8_t moreRead(struct Drive* d, unsigned a) {
+	struct DriveState* const s = &d->s;
+	d->idle.moved = true;
+	if (!(a & 0x4000)) {
+		struct Wd179xDrives const drives = wdDrives(d);
+		wdSync(d);
+		return wd179xRead(&s->wd, &drives, a & 3);
+	}
+	viaSync(d);
+	uint8_t const v = ciaRead(&s->cia, a & 15);
+	viaPlan(d);
+	return v;
+}
+
+static void moreWrite(struct Drive* d, unsigned a, uint8_t v) {
+	struct DriveState* const s = &d->s;
+	d->idle.moved = true;
+	if (!(a & 0x4000)) {
+		struct Wd179xDrives const drives = wdDrives(d);
+		wdSync(d);
+		wd179xWrite(&s->wd, &drives, a & 3, v);
+		return;
+	}
+	viaSync(d);
+	ciaWrite(&s->cia, a & 15, v);
+	viaPlan(d);
+}
+#endif
+
 static uint8_t driveRead(struct Drive* d, unsigned a) {
 	struct DriveState* const s = &d->s;
 	cycle(d);
 	if (a & 0x8000) {
-		return s->bus = d->rom[a & 0x3FFF];
+		return s->bus = d->rom[a & ROM_MASK];
 	}
+#if DRIVE_IS_1571
+	if (a & 0x6000) {
+		return s->bus = moreRead(d, a);
+	}
+#endif
 	if (!(a & 0x1800)) {
 		return s->bus = s->ram[a & 0x7FF];
 	}
 	if ((a & 0x1800) == 0x1800) {
 		// (A port with nothing to tell of the time reads the same again; anything else may not)
-		d->idle.moved |= (a & 15) != 0 || (a & 0x400 && (s->motor || s->clock < s->swapEnds));
+		d->idle.moved |= (a & 15) != 0 || (a & 0x400 && (s->motor || MICROS(s) < s->swapEnds));
 		viaSync(d);
+#if DRIVE_IS_1571
+		d->idle.moved |= s->motor != 0;
+		s->byteWaits = a & 0x400 ? 0 : s->byteWaits;
+#endif
 		s->bus = a & 0x400 ? viaDiskRead(d, &s->via[1], a & 15) : viaSerialRead(d, &s->via[0], a & 15);
 		viaPlan(d);
 	}
@@ -324,6 +502,12 @@ static void driveWrite(struct Drive* d, unsigned a, uint8_t v) {
 	if (a & 0x8000) {
 		return;
 	}
+#if DRIVE_IS_1571
+	if (a & 0x6000) {
+		moreWrite(d, a, v);
+		return;
+	}
+#endif
 	if (!(a & 0x1800)) {
 		uint8_t* const at = &s->ram[a & 0x7FF];
 		d->idle.ram += (uint64_t) (v - *at) * mixed(a & 0x7FF);
@@ -332,7 +516,10 @@ static void driveWrite(struct Drive* d, unsigned a, uint8_t v) {
 		viaSync(d);
 		struct M6522 const was = s->via[a >> 10 & 1];
 		if (a & 0x400) {
-			diskRun(d, s->clock << 4);
+			diskRun(d, TICKS(s));
+#if DRIVE_IS_1571
+			s->byteWaits = 0;
+#endif
 			viaDiskWrite(d, &s->via[1], a & 15, v);
 		} else {
 			viaSerialWrite(d, &s->via[0], a & 15, v);
@@ -360,6 +547,13 @@ void driveReset(struct Drive* d) {
 	driveFlush(d);
 	viaSerialReset(d, &s->via[0]);
 	viaDiskReset(d, &s->via[1]);
+#if DRIVE_IS_1571
+	struct Wd179xDrives const drives = wdDrives(d);
+	ciaReset(&s->cia);
+	wd179xReset(&s->wd, &drives);
+	wd179xSelect(&s->wd, 0, s->side);
+	sensesOut(d, 0xFF);
+#endif
 	viaPlan(d);
 	dosReset(d, &s->cpu);
 }
@@ -378,6 +572,9 @@ void drivePower(struct Drive* d, double computerHz) {
 	s->bus = 0xFF;
 	viaSerialPower(&s->via[0]);
 	viaDiskPower(&s->via[1]);
+#if DRIVE_IS_1571
+	ciaPower(&s->cia, CIA_6526);
+#endif
 	seek(d);
 	driveReset(d);
 }
@@ -386,12 +583,15 @@ void driveDisk(struct Drive* d, struct ArqDisk* disk) {
 	struct DriveState* const s = &d->s;
 	driveFlush(d);
 	d->disk = disk;
-	s->swapEnds = s->clock + SWAP;
+	s->swapEnds = MICROS(s) + SWAP;
+#if DRIVE_IS_1571
+	wd179xChanged(&s->wd);
+#endif
 	seek(d);
 }
 
 static uint8_t peek(const struct Drive* d, unsigned a) {
-	return a & 0x8000 ? d->rom[a & 0x3FFF] : a & 0x1800 ? 0 : d->s.ram[a & 0x7FF];
+	return a & 0x8000 ? d->rom[a & ROM_MASK] : a & 0x1800 ? 0 : d->s.ram[a & 0x7FF];
 }
 
 // The next instruction's part on the serial bus, in its fourth cycle: none, a look at the lines, or a move of them
@@ -425,13 +625,16 @@ static void skipRounds(struct Drive* d, int64_t* ahead) {
 	// (An interrupt a 6522 has just asked for comes first)
 	if (!i->moved && now == i->cpu && i->ram == i->ramWas && round && !s->motor && !c->irq && !c->intNow && !c->intPrev) {
 		// (Not up to the end: what happens there is for the CPU to come to in its own time)
-		uint64_t const due = s->viaDue > s->clock ? s->viaDue - s->clock : 0, mine = *ahead > 0 ? (uint64_t) *ahead >> 32 : 0;
+		uint64_t const due = s->viaDue > s->clock ? s->viaDue - s->clock : 0, mine = *ahead > 0 ? (uint64_t) *ahead >> CYCLE_SHIFT(s) : 0;
 		uint64_t const room = due < mine ? due : mine;
 		if (room > round + SHORTEST) {
 			uint64_t const by = (room - SHORTEST) / round * round;
 			s->clock += by;
 			i->clock = s->clock;
-			*ahead -= (int64_t) (by << 32);
+			*ahead -= (int64_t) (by << CYCLE_SHIFT(s));
+#if DRIVE_IS_1571
+			s->time += s->fast ? by : 2 * by;
+#endif
 		}
 	}
 	// (The place to come back to is where it was when something last changed, or a later one when nothing has come of that)
@@ -452,18 +655,27 @@ void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
 	// (part is how far the computer is ahead of the drive's clock, so it can be a few of the drive's cycles below 0)
 	int64_t ahead = (int64_t) s->part + (int64_t) (cycles * d->ratio);
 	while (ahead > 0) {
-		if (ahead < (int64_t) (DRIVE_MOVES + COMPUTER_LOOKED) << 31) {
+		unsigned const half = CYCLE_SHIFT(s) - 1;
+		if (ahead < (int64_t) (DRIVE_MOVES + COMPUTER_LOOKED) << half) {
 			enum BusPart const part = busPart(d);
-			if (part && ahead < (int64_t) (part == LOOKS ? DRIVE_LOOKS : looks ? DRIVE_MOVES + COMPUTER_LOOKED : DRIVE_MOVES) << 31) {
+			if (part && ahead < (int64_t) (part == LOOKS ? DRIVE_LOOKS : looks ? DRIVE_MOVES + COMPUTER_LOOKED : DRIVE_MOVES) << half) {
 				break;
 			}
 		}
+#if DRIVE_IS_1571
+		uint64_t const before = s->time;
+#else
 		uint64_t const before = s->clock;
+#endif
 #ifdef DRIVE_TRACE
 		DRIVE_TRACE(d);
 #endif
 		dosStep(d, &s->cpu);
+#if DRIVE_IS_1571
+		ahead -= (int64_t) ((s->time - before) << 31);
+#else
 		ahead -= (int64_t) ((s->clock - before) << 32);
+#endif
 		if (!s->motor && ahead > (int64_t) 256 << 32) {
 			skipRounds(d, &ahead);
 		}
@@ -487,7 +699,16 @@ void driveLoaded(struct Drive* d) {
 	if (s->clock > UINT64_MAX >> 8) {
 		s->clock = 0;
 	}
-	uint64_t const now = s->clock << 4;
+#if DRIVE_IS_1571
+	s->fast = s->fast != 0, s->side &= 1, s->sends = s->sends != 0, s->byteWaits = s->byteWaits && s->fast;
+	s->edgeCount = s->edgeCount <= sizeof(s->edges) ? s->edgeCount : 0;
+	s->time = s->time > UINT64_MAX >> 8 ? 0 : s->time;
+	s->ciaAt = s->ciaAt > s->clock || s->clock - s->ciaAt > 0x1000000 ? s->clock : s->ciaAt;
+	s->wdAt = s->wdAt > s->time ? s->time : s->wdAt;
+	struct Wd179xDrives const drives = wdDrives(d);
+	wd179xLoaded(&s->wd, &drives);
+#endif
+	uint64_t const now = TICKS(s);
 	// (The VIAs are left behind until one next does something, and as the drive tests its memory at power that's long)
 	enum { OVER = 0x100 };
 	int const serial = viaSerialNextEvent(&s->via[0]), disk = viaDiskNextEvent(&s->via[1]);
@@ -505,10 +726,10 @@ void driveLoaded(struct Drive* d) {
 	} else if (s->turnAt + 2 * TURN < s->diskAt) {
 		s->turnAt += (s->diskAt - s->turnAt) / TURN * TURN;  // (a long write leaves it behind, and only where in a turn that was counts)
 	}
-	if (s->swapEnds > s->clock + SWAP) {
+	if (s->swapEnds > MICROS(s) + SWAP) {
 		s->swapEnds = 0;
 	}
-	if (s->stepped > s->clock) {
+	if (s->stepped > MICROS(s)) {
 		s->stepped = 0;
 	}
 	s->coils &= STEPS;
@@ -523,7 +744,7 @@ void driveLoaded(struct Drive* d) {
 		s->part = 0;
 	}
 	if (d->disk) {
-		d->track = arqDiskTrack(d->disk, s->half, 0);
+		d->track = arqDiskTrack(d->disk, s->half, HEAD(s));
 		arqDiskLoaded(d->track, &s->at);
 		// (A write leaves the surface's next turn behind, and its end looks for that anew)
 		if (!s->writes && (s->fluxAt > s->diskAt + 0x10000 || s->fluxAt + 64 < s->diskAt)) {

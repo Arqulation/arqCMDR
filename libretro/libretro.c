@@ -82,8 +82,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "none", "None" }, { "3k", "3 KB" }, { "8k", "8 KB" }, { "16k", "16 KB" }, { "24k", "24 KB" }, { "35k", "35 KB" },
 			{ NULL, NULL } }, "auto" },
 	{ "arq_cmdr_c128_screen", "C128 Screen", NULL,
-		"The screen a C128 starts with. Either way the picture shows the one its text goes to. Applies on Restart.",
-		NULL, "system", { { "40", "40 Columns" }, { "80", "80 Columns" }, { NULL, NULL } }, "40" },
+		"The screen a C128 starts with. Auto: 80 columns for a game whose name says it's for that, as in [80 column], else 40. "
+		"The picture shows the one its text goes to, also when a program changes that. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "40", "40 Columns" }, { "80", "80 Columns" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_region", "Region", NULL,
 		"Auto: what the disk's loader needs, where it's a known one that works on one of them only. Else NTSC for a game whose "
 		"name says it was sold in the USA or Japan and not Europe, or that it's for the Max Machine, or whose tape says so, "
@@ -638,10 +639,10 @@ void retro_run(void) {
 	}
 	audio_batch_cb(sound, samples);
 	if (onDisk) {
-		if (!machine->drive->s.motor) {
-			driveFlush(machine->drive);
+		if (!*machine->driveMotor) {
+			machine->driveFlush();
 		}
-		disksFrame(machine->drive->s.motor);
+		disksFrame(*machine->driveMotor);
 	}
 	if (machine == &machineC128 && setShown()) {
 		setGeometry();  // (a program has gone to its other screen)
@@ -726,7 +727,7 @@ static void setVideo(void) {
 	video = loaderHertz ? loaderHertz == 60 ? C64_NTSC : C64_PAL : video;
 	video = region && !strcmp(region, "pal") ? C64_PAL : region && !strcmp(region, "ntsc") ? C64_NTSC : region && !strcmp(region, "ntsc_old") ? C64_NTSC_OLD : video;
 	machine->setVideo(video);
-	c128Wide = optionIs(environ_cb, "arq_cmdr_c128_screen", "80");
+	c128Wide = optionIs(environ_cb, "arq_cmdr_c128_screen", "80") || (!optionIs(environ_cb, "arq_cmdr_c128_screen", "40") && nameHas("80 col"));
 	machine->setAutostart(!optionIs(environ_cb, "arq_cmdr_autostart", "disabled"));
 }
 
@@ -883,8 +884,8 @@ static bool openDisks(const struct retro_game_info* game) {
 }
 
 static void unload(void) {
-	if (onDisk && machine->drive->rom) {
-		driveFlush(machine->drive);
+	if (onDisk) {
+		machine->driveFlush();
 	}
 	machine->close();
 	loaded = false;
@@ -947,7 +948,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	loadRoms();
 	readMemory();
-	if (onDisk && !roms[machine->driveRom]) {
+	if (onDisk && !roms[machine->driveRom] && !roms[machine->driveRomOr]) {
 		const char* const what = machine->roms[machine->driveRom].what;
 		unload();
 		arqLoadError(environ_cb, logger, "arqCMDR", "%s isn't in the system folder, and a game on disk needs it", what);
@@ -1023,7 +1024,7 @@ static uint8_t stateVersion(void) {
 
 size_t retro_serialize_size(void) {
 	// (A cartridge that keeps something is never there with a disk)
-	return loaded ? stateDrive() + (onDisk ? sizeof(struct DriveState) + disksStateSize() : c64.cart.keep ? keepStateSize(c64.cart.keep) : 0) : 0;
+	return loaded ? stateDrive() + (onDisk ? machine->driveSize + disksStateSize() : c64.cart.keep ? keepStateSize(c64.cart.keep) : 0) : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -1040,8 +1041,8 @@ bool retro_serialize(void* data, size_t size) {
 	oskSave(out + STATE_HEAD + length);
 	out[STATE_HEAD + length + OSK_STATE_SIZE] = tapesSave();
 	if (onDisk) {
-		memcpy(out + stateDrive(), &machine->drive->s, sizeof(struct DriveState));
-		return disksSave(out + stateDrive() + sizeof(struct DriveState));
+		memcpy(out + stateDrive(), machine->drive, machine->driveSize);
+		return disksSave(out + stateDrive() + machine->driveSize);
 	}
 	if (c64.cart.keep) {
 		keepStateSave(c64.cart.keep, out + stateDrive());
@@ -1054,11 +1055,11 @@ bool retro_unserialize(const void* data, size_t size) {
 	const uint8_t* const in = data;
 	uint32_t const length = (uint32_t) machine->stateSize;
 	if (onDisk) {
-		driveFlush(machine->drive);  // (what's half written goes to the disk as it was, not to the state's)
+		machine->driveFlush();  // (what's half written goes to the disk as it was, not to the state's)
 	}
 	if (!loaded || size < retro_serialize_size() || memcmp(in, "CMDR", 4) || in[4] != stateVersion() ||
 		(in[5] | (uint32_t) in[6] << 8 | (uint32_t) in[7] << 16) != length || !tapesLoad(in[STATE_HEAD + length + OSK_STATE_SIZE]) ||
-		(onDisk && !disksLoad(in + stateDrive() + sizeof(struct DriveState), disksStateSize()))) {
+		(onDisk && !disksLoad(in + stateDrive() + machine->driveSize, disksStateSize()))) {
 		return false;
 	}
 	uint8_t const model = machine->sid ? machine->sid->model : 0, muted = machine->sid ? machine->sid->muted : 0;
@@ -1067,7 +1068,7 @@ bool retro_unserialize(const void* data, size_t size) {
 		machine->sid->model = model, machine->sid->muted = muted;  // (the options' own)
 	}
 	if (onDisk) {
-		memcpy(&machine->drive->s, in + stateDrive(), sizeof(struct DriveState));
+		memcpy(machine->drive, in + stateDrive(), machine->driveSize);
 	}
 	if (c64.cart.keep) {
 		keepStateLoad(c64.cart.keep, in + stateDrive());

@@ -114,13 +114,15 @@ static void pots(unsigned port, uint8_t x, uint8_t y) { c64Pots(&c64, port, x, y
 static bool usesPaddles(void) { return c64UsesPaddles(&c64); }
 static void insertTape(const struct ArqTape* tape) { c64Tape(&c64, tape); }
 static bool tapeRuns(void) { return c64TapeRuns(&c64); }
+static void flushDrive(void) { driveFlush(&c64.drive); }
 static void insertDisk(struct ArqDisk* disk) { c64Disk(&c64, disk); }
 static void loaded(void) { c64Loaded(&c64); }
 
 const struct Machine machineC64 = {
-	.name = "C64", .key = "c64", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .claims = claims, .open = openGame,
+	.name = "C64", .key = "c64", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .driveRomOr = DOS, .claims = claims, .open = openGame,
 	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
 	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 2, .stickPort = stickPort, .pots = pots,
-	.usesPaddles = usesPaddles, .sid = &c64.m.sid, .turned = &c64.m.turned, .potPorts = &c64.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c64.drive, .state = &c64.m,
+	.usesPaddles = usesPaddles, .sid = &c64.m.sid, .turned = &c64.m.turned, .potPorts = &c64.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c64.drive.s, .driveSize = sizeof(c64.drive.s), .driveMotor = &c64.drive.s.motor,
+	.driveFlush = flushDrive, .state = &c64.m,
 	.stateSize = sizeof(c64.m), .loaded = loaded, .ram = c64.m.ram, .ramSize = sizeof(c64.m.ram),
 };

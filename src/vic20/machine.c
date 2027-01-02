@@ -162,13 +162,15 @@ static void pots(unsigned port, uint8_t x, uint8_t y) {
 static bool usesPaddles(void) { return vic20UsesPaddles(&vic20); }
 static void insertTape(const struct ArqTape* tape) { vic20Tape(&vic20, tape); }
 static bool tapeRuns(void) { return vic20.m.deck.moves && !vic20.m.deck.over; }
+static void flushDrive(void) { driveFlush(&vic20.drive); }
 static void insertDisk(struct ArqDisk* disk) { vic20Disk(&vic20, disk); }
 static void loaded(void) { vic20Loaded(&vic20); }
 
 const struct Machine machineVic20 = {
-	.name = "VIC-20", .key = "vic20", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_VIC20, .driveRom = DOS, .claims = claims, .open = openGame,
+	.name = "VIC-20", .key = "vic20", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_VIC20, .driveRom = DOS, .driveRomOr = DOS, .claims = claims, .open = openGame,
 	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
 	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 1, .stickPort = stickPort, .pots = pots,
-	.usesPaddles = usesPaddles, .turned = &vic20.m.turned, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &vic20.drive, .state = &vic20.m,
+	.usesPaddles = usesPaddles, .turned = &vic20.m.turned, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &vic20.drive.s, .driveSize = sizeof(vic20.drive.s), .driveMotor = &vic20.drive.s.motor,
+	.driveFlush = flushDrive, .state = &vic20.m,
 	.stateSize = sizeof(vic20.m), .loaded = loaded, .ram = vic20.m.ram, .ramSize = sizeof(vic20.m.ram),
 };

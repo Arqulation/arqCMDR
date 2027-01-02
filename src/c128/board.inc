@@ -109,6 +109,7 @@ static bool writeMore(struct C64* o, unsigned a, uint8_t v) {
 		return false;
 	case 5:
 		if (!is64(o)) {
+			ciaSync(m, 0);  // (what its serial port has sent went where it was turned until now)
 			mmuWrite(&m->mmu, a, v);
 			map(o);
 		}
