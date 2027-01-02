@@ -4,6 +4,8 @@ An emulator of Commodore's 8-bit computers, for ARM and x86 handhelds and deskto
 app. It has the Commodore 64, the VIC-20, the Commodore 128, the Plus/4, the C16 and the PET, with cartridges, tapes, disks and programs
 (`docs/ROADMAP.md` has what's still to come).
 
+Tapes are `.tap` files or recordings (`.wav`).
+
 It picks the computer by the game: by its file, by what a tape says it was made for, or by the name of its folder (`c64`,
 `vic20`, `c128`, `plus4`, `c16` or `pet`), which a disk needs unless it has two sides: those are the C128's. "Computer" (Core Options > System) says which one instead.
 

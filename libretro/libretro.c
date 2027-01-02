@@ -343,7 +343,7 @@ static void readOptions(void) {
 #define CHIPS "a0|b0|20|40|60|70|80"
 #define CARTRIDGES "crt|bin|" CHIPS
 #define PROGRAMS "prg|t64"
-#define TAPES "tap"
+#define TAPES "tap|wav"
 #define DISKS "d64|g64|nib|nbz|d71|g71|d81"
 #define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|" DISKS "|m3u"
 

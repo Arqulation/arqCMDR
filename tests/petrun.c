@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // Runs the PET without a frontend: petrun ROMS [file] [-m MODEL] [-f frames] [-s every] [-o name] [-e] [-h] [-t] [-k FRAME:PLACE[:FRAMES]]
-// ROMS is a folder with VICE's names for them. -m is 1, 2, 4 or 8: the BASIC, or the 8032. A .prg is loaded, a .tap played, a .d64 put in the 2031, whose ROM is dos2031. -s writes a picture every
+// ROMS is a folder with VICE's names for them. -m is 1, 2, 4 or 8: the BASIC, or the 8032. A .prg is loaded, a .tap or .wav played, a .d64 put in the 2031, whose ROM is dos2031. -s writes a picture every
 // so many frames. -e ends with what a test program writes to 8BFF; -h prints a hash of all pictures and sound; -t prints the screen's text at
 // the end. -k holds a key down for 6 or so many frames, by its line times 8 and its bit.
 
@@ -19,8 +19,8 @@ static uint8_t* load(const char* path, size_t* size) {
 	if (!f) {
 		return NULL;
 	}
-	uint8_t* const data = malloc(1 << 22);
-	*size = fread(data, 1, 1 << 22, f);
+	uint8_t* const data = malloc(1 << 27);
+	*size = fread(data, 1, 1 << 27, f);
 	fclose(f);
 	return data;
 }
@@ -93,8 +93,11 @@ int main(int argc, char** argv) {
 	if (file) {
 		uint8_t* const data = load(file, &size);
 		const char* const dot = strrchr(file, '.');
-		if (data && dot && !strcmp(dot, ".tap")) {
+		if (data && dot && (!strcmp(dot, ".tap") || !strcmp(dot, ".wav"))) {
 			tape = arqTapeOpen(data, size);
+			if (tape && !arqTapeToPulses(tape)) {
+				printf("nothing on the tape\n");
+			}
 		} else if (data && dot && (!strcmp(dot, ".d64") || !strcmp(dot, ".g64"))) {
 			o.drive.disk = arqDiskOpenCommodore(data, size);
 			snprintf(path, sizeof(path), "%s/dos2031", argv[1]);

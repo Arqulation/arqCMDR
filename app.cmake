@@ -16,8 +16,8 @@ set(APP_MIME application/zip)
 # The computer's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 352 232)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS crt bin a0 b0 20 40 60 70 80 prg t64 tap d64 g64 nib nbz d71 g71 d81 m3u zip 7z)
-set(APP_ARCHIVED crt bin a0 b0 20 40 60 70 80 prg t64 tap d64 g64 nib nbz d71 g71 d81)
+set(APP_EXTENSIONS crt bin a0 b0 20 40 60 70 80 prg t64 tap wav d64 g64 nib nbz d71 g71 d81 m3u zip 7z)
+set(APP_ARCHIVED crt bin a0 b0 20 40 60 70 80 prg t64 tap wav d64 g64 nib nbz d71 g71 d81)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).
 set(APP_SYSTEMS c64 vic20 c128 plus4 c16 pet)
