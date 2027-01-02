@@ -11,6 +11,8 @@
 // With DRIVE_IS_1571 it's the 1571 (src/c128/drive71.h): the same with a head on each side, 32 KB of DOS, a clock of 1 or 2 MHz, and a CIA that sends and
 // takes whole bytes over the serial bus. That one's from its own service manual.
 
+// With DRIVE_IS_2031 it's the 2031 (src/pet/drive31.h), the same on the PET's IEEE-488 bus: lines are enum Ieee's there, and the data is beside them.
+
 #include "disk.h"
 #include "m6502.h"
 #include "m6522.h"
@@ -30,6 +32,8 @@ enum { DRIVE_ROM_SIZE = 0x4000, DRIVE_1571_ROM_SIZE = 0x8000 };
 
 // The serial bus's lines that something pulls low
 enum { SERIAL_ATN = 1, SERIAL_CLOCK = 2, SERIAL_DATA = 4 };
+// The same of the PET's bus
+enum Ieee { IEEE_ATN = 1, IEEE_DAV = 2, IEEE_NRFD = 4, IEEE_NDAC = 8, IEEE_EOI = 16 };
 // The fast clock's line as it was after each time it changed, and what DATA had then
 enum { FAST_CLOCK = 1, FAST_DATA = 2 };
 #endif
@@ -50,6 +54,9 @@ struct DriveState {
 	uint64_t stepped, settles; // the head's last step, in cycles, and when it hears again after steps too quick for it
 	uint32_t outBits;
 	uint8_t lines;             // what the computer pulls low
+#if DRIVE_IS_2031
+	uint8_t data;              // of the data, a 1 for each line it pulls
+#endif
 	uint8_t half;              // the head's half track
 	uint8_t coils;             // the stepper motor's coils, 0 to 3
 	int8_t moved;              // the half track the last change of them moved it, -1, 0 or 1
@@ -108,7 +115,13 @@ void driveDisk(struct Drive* d, struct ArqDisk* disk);
 // Runs it through so many of the computer's cycles, to where the computer looks at the bus or else changes it
 void driveRun(struct Drive* d, uint64_t cycles, bool looks);
 // What the computer pulls low from now on, and what the drive does
+#if DRIVE_IS_2031
+void driveLines(struct Drive* d, uint8_t low, uint8_t data);
+// The data lines the drive pulls low
+uint8_t driveTalks(const struct Drive* d);
+#else
 void driveLines(struct Drive* d, uint8_t low);
+#endif
 uint8_t drivePulls(const struct Drive* d);
 bool driveLight(const struct Drive* d);
 #if DRIVE_IS_1571

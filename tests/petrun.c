@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // Runs the PET without a frontend: petrun ROMS [file] [-m MODEL] [-f frames] [-s every] [-o name] [-e] [-h] [-t] [-k FRAME:PLACE[:FRAMES]]
-// ROMS is a folder with VICE's names for them. -m is 1, 2, 4 or 8: the BASIC, or the 8032. A .prg is loaded, a .tap played. -s writes a picture every
+// ROMS is a folder with VICE's names for them. -m is 1, 2, 4 or 8: the BASIC, or the 8032. A .prg is loaded, a .tap played, a .d64 put in the 2031, whose ROM is dos2031. -s writes a picture every
 // so many frames. -e ends with what a test program writes to 8BFF; -h prints a hash of all pictures and sound; -t prints the screen's text at
 // the end. -k holds a key down for 6 or so many frames, by its line times 8 and its bit.
 
@@ -95,6 +95,10 @@ int main(int argc, char** argv) {
 		const char* const dot = strrchr(file, '.');
 		if (data && dot && !strcmp(dot, ".tap")) {
 			tape = arqTapeOpen(data, size);
+		} else if (data && dot && (!strcmp(dot, ".d64") || !strcmp(dot, ".g64"))) {
+			o.drive.disk = arqDiskOpenCommodore(data, size);
+			snprintf(path, sizeof(path), "%s/dos2031", argv[1]);
+			o.drive.rom = load(path, &size);
 		} else {
 			o.program = data, o.programSize = size;
 		}

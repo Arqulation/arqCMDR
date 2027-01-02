@@ -8,7 +8,7 @@
 
 enum { KEYBOARD, IEEE };      // the two 6520s
 enum { IRQ_KEYBOARD = 1, IRQ_IEEE = 2, IRQ_VIA = 4 };
-enum { A_SENSE = 0x10 };
+enum { A_SENSE = 0x10, A_EOI = 0x40 };
 // The 6522's port B
 enum { B_NDAC = 1, B_NRFD_OUT = 2, B_ATN_OUT = 4, B_RETRACE = 0x20, B_NRFD = 0x40, B_DAV = 0x80 };
 enum { LINE_CYCLES = 64, LINES = 260, SHOWN_LINES = 200, SHOWN_COLUMNS = 40 };
@@ -52,7 +52,7 @@ static void speaks(struct Pet* o, bool level, int at) {
 	o->m.speaker = level;
 }
 
-// --- The 6522. The bus to disk drives and printers has nothing on it, so each line is as the computer's own outputs leave it
+// --- The 6522, and the bus to the disk drive
 
 static uint8_t viaB(struct Pet* o);
 
@@ -65,11 +65,30 @@ static inline uint8_t viaA(struct Pet* o) { return o->m.stick; }
 #define M6522_CB2_OUT(o, l, at) speaks(o, l, at)
 #include "m6522.inc"
 
+// What the computer pulls low
+static uint8_t ours(const struct PetMachine* m) {
+	uint8_t const b = viaOutB(&m->via);
+	return (uint8_t) ((b & B_ATN_OUT ? 0 : IEEE_ATN) | (b & B_NRFD_OUT ? 0 : IEEE_NRFD) | (m->pia[IEEE][M6520_A].c2 ? 0 : IEEE_NDAC) |
+		(m->pia[IEEE][M6520_B].c2 ? 0 : IEEE_DAV) | (m->pia[KEYBOARD][M6520_A].c2 ? 0 : IEEE_EOI));
+}
+
 static uint8_t viaB(struct Pet* o) {
 	struct PetMachine* const m = &o->m;
 	bool const shows = m->model == PET_8032 ? !m->crtc.vsync : m->line < SHOWN_LINES;
-	return (uint8_t) ((0xFF & ~(B_NDAC | B_RETRACE | B_NRFD | B_DAV)) | (m->pia[IEEE][M6520_A].c2 ? B_NDAC : 0) | (shows ? B_RETRACE : 0) |
-		(viaOutB(&m->via) & B_NRFD_OUT ? B_NRFD : 0) | (m->pia[IEEE][M6520_B].c2 ? B_DAV : 0));
+	uint8_t const low = ours(m) | drive31Pulls(&o->drive);
+	return (uint8_t) ((0xFF & ~(B_NDAC | B_RETRACE | B_NRFD | B_DAV)) | (low & IEEE_NDAC ? 0 : B_NDAC) | (shows ? B_RETRACE : 0) | (low & IEEE_NRFD ? 0 : B_NRFD) |
+		(low & IEEE_DAV ? 0 : B_DAV));
+}
+
+// Runs the drive up to now, before the computer looks at the bus or moves it, and then tells it how the lines are
+static void driveSync(struct Pet* o, bool looks) {
+	struct PetMachine* const m = &o->m;
+	drive31Run(&o->drive, m->clock - m->driveAt, looks);
+	m->driveAt = m->clock;
+}
+
+static void busMoves(struct Pet* o) {
+	drive31Lines(&o->drive, ours(&o->m), (uint8_t) ~m6520Out(&o->m.pia[IEEE][M6520_B]));
 }
 
 static void plan(struct Pet* o) {
@@ -185,13 +204,13 @@ static __attribute__((noinline)) uint8_t readIo(struct Pet* o, unsigned a) {
 	bool anyone = false;
 	unsigned const half = a >> 1 & 1;
 	viaSync(o);
+	driveSync(o, true);
 	if (a & AT_KEYBOARD) {
-		uint8_t const pins = half ? keyLines(m) : (uint8_t) (0xFF & ~(m->deck.play ? A_SENSE : 0));
+		uint8_t const pins = half ? keyLines(m) : (uint8_t) (0xFF & ~(m->deck.play ? A_SENSE : 0) & ~((ours(m) | drive31Pulls(&o->drive)) & IEEE_EOI ? A_EOI : 0));
 		v &= m6520Read(&m->pia[KEYBOARD][half], half, a & 1, pins), anyone = true;
 	}
 	if (a & AT_IEEE) {
-		// (What the computer puts on the bus is what's on it)
-		v &= m6520Read(&m->pia[IEEE][half], half, a & 1, half ? 0xFF : m6520Out(&m->pia[IEEE][M6520_B])), anyone = true;
+		v &= m6520Read(&m->pia[IEEE][half], half, a & 1, half ? 0xFF : m6520Out(&m->pia[IEEE][M6520_B]) & ~drive31Talks(&o->drive)), anyone = true;
 	}
 	if (a & AT_VIA) {
 		enum { PORT_A = 1, PORT_A_TOO = 15 };
@@ -212,6 +231,7 @@ static __attribute__((noinline)) void writeIo(struct Pet* o, unsigned a, uint8_t
 	}
 	unsigned const half = a >> 1 & 1;
 	viaSync(o);
+	driveSync(o, false);
 	if (a & 0x10) {
 		m6520Write(&m->pia[KEYBOARD][half], half, a & 1, v);
 		bool const motor = !m->pia[KEYBOARD][M6520_B].c2;
@@ -232,6 +252,7 @@ static __attribute__((noinline)) void writeIo(struct Pet* o, unsigned a, uint8_t
 			mc6845Address(&m->crtc, v);
 		}
 	}
+	busMoves(o);
 	plan(o);
 }
 
@@ -302,7 +323,9 @@ static void restart(struct Pet* o) {
 		m6520Reset(&m->pia[n >> 1][n & 1]);
 	}
 	viaReset(o, &m->via);
-	m->viaAt = m->clock;
+	m->viaAt = m->driveAt = m->clock;
+	drive31Reset(&o->drive);
+	busMoves(o);
 	deckMotor(&o->deck, &m->deck, m->clock, false);
 	map(o);
 	plan(o);
@@ -325,6 +348,7 @@ void petPower(struct Pet* o) {
 	o->deck.hz = PET_HZ;
 	deckPower(&m->deck);
 	o->samples = 0;
+	drive31Power(&o->drive, PET_HZ);
 	restart(o);
 }
 
@@ -397,7 +421,7 @@ enum { FRESH, LOADED, STARTED };
 
 static void autostart(struct Pet* o) {
 	struct PetMachine* const m = &o->m;
-	if (m->started == STARTED || !(o->program || o->deck.tape) || !petReady(o)) {
+	if (m->started == STARTED || !(o->program || o->deck.tape || (o->drive.disk && o->drive.rom)) || !petReady(o)) {
 		return;
 	}
 	if (o->program) {
@@ -408,8 +432,8 @@ static void autostart(struct Pet* o) {
 		}
 		m->started = STARTED;
 	} else {
-		petType(o, m->started == FRESH ? "LOAD\r" : "RUN\r");
-		m->asks = 1;
+		petType(o, m->started != FRESH ? "RUN\r" : o->deck.tape ? "LOAD\r" : "LOAD\"*\",8\r");
+		m->asks = o->deck.tape != NULL;
 		m->started++;
 	}
 }
@@ -432,6 +456,7 @@ void petFrame(struct Pet* o) {
 	}
 	m->frame++;
 	viaSync(o);
+	driveSync(o, false);
 	plan(o);
 	soundTo(o, m->clock);
 	if (o->autostart) {
@@ -464,6 +489,8 @@ void petTape(struct Pet* o, const struct ArqTape* tape) {
 	plan(o);
 }
 
+void petDisk(struct Pet* o, struct ArqDisk* disk) { drive31Disk(&o->drive, disk); }
+
 void petPlay(struct Pet* o, bool down) {
 	deckPlay(&o->deck, &o->m.deck, o->m.clock, down);
 	plan(o);
@@ -479,6 +506,7 @@ void petLoaded(struct Pet* o) {
 		m->clock = 0;
 	}
 	enum { LONG = 0x20000 };
+	m->driveAt = m->driveAt > m->clock || m->clock - m->driveAt > LONG ? m->clock : m->driveAt;
 	m->viaAt = m->viaAt > m->clock || m->clock - m->viaAt > LONG ? m->clock : m->viaAt;
 	m->soundAt = m->soundAt > m->clock || m->clock - m->soundAt > LONG ? m->clock : m->soundAt;
 	m->sampleAt = m->sampleAt <= m->soundAt || m->sampleAt - m->soundAt > PET_SAMPLE_CYCLES ? m->soundAt + PET_SAMPLE_CYCLES : m->sampleAt;
@@ -490,6 +518,7 @@ void petLoaded(struct Pet* o) {
 	m->typed[sizeof(m->typed) - 1] = 0;
 	m->typedTo = m->typedTo < sizeof(m->typed) ? m->typedTo : 0;
 	deckLoaded(&o->deck, &m->deck, m->clock);
+	drive31Loaded(&o->drive);
 	map(o);
 	plan(o);
 }

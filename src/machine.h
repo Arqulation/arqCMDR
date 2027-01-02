@@ -100,7 +100,7 @@ struct Machine {
 extern const struct Machine machineC64, machineVic20, machineC128, machinePlus4, machineC16, machinePet;
 // The one the core has on (libretro.c)
 const struct Machine* coreMachine(void);
-#if !C64_IS_128  // (c128.h gives its names to the C128)
+#if !C64_IS_128 && !DRIVE_IS_2031  // (c128.h gives its names to the C128, and pet.h has another drive)
 // The C64 itself, for what only it has: its SID, its ports' paddles and mice, and cartridges that keep something
 extern struct C64 c64;
 #endif

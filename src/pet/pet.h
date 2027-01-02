@@ -4,6 +4,7 @@
 #ifndef ARQCMDR_PET_H
 #define ARQCMDR_PET_H
 
+#include "drive31.h"
 #include "c64.h"
 #include "deck.h"
 #include "m6520.h"
@@ -32,6 +33,7 @@ struct PetMachine {
 	struct Mc6845 crtc;
 	struct DeckState deck;
 	uint64_t clock, viaAt, viaDue;
+	uint64_t driveAt;
 	uint64_t soundAt, sampleAt;  // how far the speaker's line has been added up, and when the next sample is due
 	uint32_t soundHigh;        // the cycles it was high of this sample's
 	int32_t soundRest;         // what the line has been at for long, which the speaker doesn't give
@@ -56,6 +58,7 @@ struct Pet {
 	enum PetModel model;
 	struct PetRoms roms;
 	struct Deck deck;
+	struct Drive31 drive;      // (with the caller's disk and ROM in it, from before petPower)
 	bool autostart;
 	const uint8_t* program;
 	size_t programSize;
@@ -86,6 +89,7 @@ static inline bool petWantsStick(const struct Pet* o) { return o->m.stickReads <
 bool petReady(const struct Pet* o);
 void petType(struct Pet* o, const char* text);
 void petTape(struct Pet* o, const struct ArqTape* tape);
+void petDisk(struct Pet* o, struct ArqDisk* disk);
 void petPlay(struct Pet* o, bool down);
 void petLoaded(struct Pet* o);
 

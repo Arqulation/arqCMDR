@@ -4,6 +4,8 @@
 
 #if DRIVE_IS_1571
 #include "drive71.h"
+#elif DRIVE_IS_2031
+#include "drive31.h"
 #else
 #include "drive.h"
 #endif
@@ -39,6 +41,9 @@ enum { TWO_SIDES = 0, ROM_MASK = 0x3FFF };
 // --- The 6522s
 
 static uint8_t serialIn(const struct Drive* d);
+#if DRIVE_IS_2031
+static uint8_t dataIn(const struct Drive* d) { return (uint8_t) ~d->s.data; }
+#endif
 static uint8_t diskIn(const struct Drive* d);
 static uint8_t headIn(const struct Drive* d) { return (uint8_t) d->s.shift; }
 static void diskOut(struct Drive* d, uint8_t v);
@@ -50,6 +55,8 @@ static void writeLine(struct Drive* d, unsigned level);
 #if DRIVE_IS_1571
 #define M6522_PORT_A_IN(d) sensesIn(d)
 #define M6522_PORT_A_OUT(d, v, at) sensesOut(d, v)
+#elif DRIVE_IS_2031
+#define M6522_PORT_A_IN(d) dataIn(d)
 #endif
 #include "m6522.inc"
 #undef M6522_NAME
@@ -128,6 +135,42 @@ static void viaSync(struct Drive* d) {
 	}
 }
 
+#if DRIVE_IS_2031
+// --- The PET's bus. The lines go in and out as they are, but for ATN, which is turned over. Which bit is which is from how the DOS uses them: it drives
+// 0, 1, 2 and 4 to listen, and 0, 3, 4 and 6 to talk. (Bit 4 turns the bus's amplifiers round, which the directions say as well.)
+
+enum { B_ANSWER = 1, B_NRFD = 2, B_NDAC = 4, B_EOI = 8, B_DAV = 0x40, B_ATN = 0x80 };
+
+uint8_t drivePulls(const struct Drive* d) {
+	if (!d->rom) {
+		return 0;
+	}
+	uint8_t const b = viaSerialOutB(&d->s.via[0]);
+	// (As on the 1541, ATN is answered by itself, until the DOS's own answer is the same as it)
+	bool const waits = ((d->s.lines & IEEE_ATN) != 0) != ((b & B_ANSWER) != 0);
+	return (uint8_t) ((b & B_NRFD && !waits ? 0 : IEEE_NRFD) | (b & B_NDAC && !waits ? 0 : IEEE_NDAC) | (b & B_EOI ? 0 : IEEE_EOI) | (b & B_DAV ? 0 : IEEE_DAV));
+}
+
+uint8_t driveTalks(const struct Drive* d) { return d->rom ? (uint8_t) ~viaSerialOutA(&d->s.via[0]) : 0; }
+
+static uint8_t serialIn(const struct Drive* d) {
+	uint8_t const low = d->s.lines | drivePulls(d);
+	// (Bit 0 is an output but as the DOS starts, which takes the drive's number from there: low is an even one, so it's 8)
+	return (uint8_t) (0x30 | (low & IEEE_NRFD ? 0 : B_NRFD) | (low & IEEE_NDAC ? 0 : B_NDAC) | (low & IEEE_EOI ? 0 : B_EOI) | (low & IEEE_DAV ? 0 : B_DAV) |
+		(low & IEEE_ATN ? B_ATN : 0));
+}
+
+void driveLines(struct Drive* d, uint8_t low, uint8_t data) {
+	struct DriveState* const s = &d->s;
+	if (s->lines != low || s->data != data) {
+		viaSync(d);
+		d->idle.moved = true;
+		s->lines = low, s->data = data;
+		viaSerialInCa1(d, &s->via[0], low & IEEE_ATN);
+		viaPlan(d);
+	}
+}
+#else
 // --- The serial bus. Every output goes through an inverter: a 1, or a line that's an input, pulls low.
 
 uint8_t drivePulls(const struct Drive* d) {
@@ -170,6 +213,7 @@ void driveLines(struct Drive* d, uint8_t low) {
 		viaPlan(d);
 	}
 }
+#endif
 
 #if DRIVE_IS_1571
 void driveFast(struct Drive* d, const uint8_t* edges, unsigned count) {

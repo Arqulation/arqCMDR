@@ -4,8 +4,8 @@
 
 // The PET as one of the machines
 
-#include "machine.h"
 #include "pet.h"
+#include "machine.h"
 #include "t64.h"
 
 #include <stdlib.h>
@@ -16,7 +16,7 @@ int petModel = -1;
 static struct Pet pet;
 static uint8_t* unpacked;  // a .t64's program
 
-enum { BASIC_1, EDITOR_1, KERNAL_1, BASIC_2, EDITOR_2, KERNAL_2, BASIC_4, EDITOR_4, EDITOR_80, KERNAL_4, CHARACTERS, ROMS };
+enum { BASIC_1, EDITOR_1, KERNAL_1, BASIC_2, EDITOR_2, KERNAL_2, BASIC_4, EDITOR_4, EDITOR_80, KERNAL_4, CHARACTERS, DOS, ROMS };
 // (One of the three sets is enough. The second is the one that's asked for if there's none.)
 static const struct MachineRom roms[ROMS] = {
 	{ "the PET 2001's BASIC (basic-1.901439-09-05-02-06.bin)", 0x2000, false, { { "basic-1.901439-09-05-02-06.bin", 0xAFF78300 }, { "basic1", 0xAFF78300 }, { NULL, 0 } } },
@@ -32,6 +32,7 @@ static const struct MachineRom roms[ROMS] = {
 		{ { "edit-4-80-b-60Hz.901474-03.bin", 0x845A44E6 }, { "edit4b80", 0x845A44E6 }, { NULL, 0 } } },
 	{ "the PET's BASIC 4 KERNAL (kernal-4.901465-22.bin)", 0x1000, false, { { "kernal-4.901465-22.bin", 0xCC5298A1 }, { "kernal4", 0xCC5298A1 }, { NULL, 0 } } },
 	{ "the PET's characters (characters-2.901447-10.bin)", 0x800, true, { { "characters-2.901447-10.bin", 0xD8408674 }, { "chargen", 0xD8408674 }, { NULL, 0 } } },
+	{ "the 2031 disk drive's DOS (dos2031-901484-03+05.bin)", DRIVE_ROM_SIZE, false, { { "dos2031-901484-03+05.bin", 0x21B80FDF }, { "dos2031", 0x21B80FDF }, { NULL, 0 } } },
 };
 static const uint8_t sets[PET_MODELS][3] = { { BASIC_1, EDITOR_1, KERNAL_1 }, { BASIC_2, EDITOR_2, KERNAL_2 }, { BASIC_4, EDITOR_4, KERNAL_4 }, { BASIC_4, EDITOR_80, KERNAL_4 } };
 
@@ -98,16 +99,16 @@ static void closeGame(void) {
 	free(unpacked);
 	unpacked = NULL;
 	pet.deck.tape = NULL, pet.program = NULL;
+	pet.drive.disk = NULL, pet.drive.rom = NULL;
 	pet.roms = (struct PetRoms) { 0 };
 }
 
 static bool openGame(const struct MachineGame* g, const char** wrong) {
 	petInit(&pet);
 	if (g->disk) {
-		*wrong = "the PET has no disk drive yet";
-		return false;
-	}
-	if (g->partCount) {
+		pet.drive.rom = g->roms[DOS];
+		pet.drive.disk = g->disk;
+	} else if (g->partCount) {
 		const struct MachinePart* const p = &g->parts[0];
 		if (ends(p->name, "prg") && p->size > 2) {
 			pet.program = p->data, pet.programSize = p->size;
@@ -298,15 +299,15 @@ static void pots(unsigned port, uint8_t x, uint8_t y) { (void) port, (void) x, (
 static bool usesPaddles(void) { return false; }
 static void insertTape(const struct ArqTape* tape) { petTape(&pet, tape); }
 static bool tapeRuns(void) { return pet.m.deck.moves && !pet.m.deck.over; }
-static void insertDisk(struct ArqDisk* disk) { (void) disk; }
-static void flushDrive(void) { }
-static const uint8_t noMotor;
+static void insertDisk(struct ArqDisk* disk) { petDisk(&pet, disk); }
+static void flushDrive(void) { drive31Flush(&pet.drive); }
 static void loaded(void) { petLoaded(&pet); }
 
 const struct Machine machinePet = {
-	.name = "PET", .key = "pet", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_PET, .driveRom = CHARACTERS, .driveRomOr = CHARACTERS, .claims = claims, .open = openGame,
+	.name = "PET", .key = "pet", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_PET, .driveRom = DOS, .driveRomOr = DOS, .claims = claims, .open = openGame,
 	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
 	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 2, .stickPort = stickPort, .pots = pots,
-	.usesPaddles = usesPaddles, .turned = &pet.m.turned, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .driveMotor = &noMotor,
+	.usesPaddles = usesPaddles, .turned = &pet.m.turned, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &pet.drive.s, .driveSize = sizeof(pet.drive.s),
+	.driveMotor = &pet.drive.s.motor,
 	.driveFlush = flushDrive, .state = &pet.m, .stateSize = sizeof(pet.m), .loaded = loaded, .ram = pet.m.ram, .ramSize = sizeof(pet.m.ram),
 };
