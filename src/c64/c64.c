@@ -53,6 +53,7 @@ bool c64TapeRuns(const struct C64* o) { return o->tape && o->m.play && !o->m.tap
 
 #if C64_IS_128
 static void map128(struct C64* o);
+static void mapMoved(struct C64* o);
 #endif
 
 // What's in each 4 KB, as the PLA has it
@@ -133,6 +134,9 @@ static void map(struct C64* o) {
 	} else if (!(bank & 1) && o->roms.chars) {
 		o->vicReads[1] = o->roms.chars;
 	}
+#if C64_IS_128
+	mapMoved(o);
+#endif
 }
 
 // --- The chips' own times
@@ -274,10 +278,8 @@ static void sidSync(struct C64* o) {
 // What the CPU has on the bus as the chip runs: the byte it writes, or waits to read
 static uint8_t cpuShows(const struct C64* o) {
 #if C64_IS_128
-	if (!(o->m.mmu.mode & MMU_C64)) {
-		const uint8_t* const part = o->pages[o->at >> 8 & 255];
-		return o->at & 0x10000 ? (uint8_t) o->at : part ? part[o->at & 0xFF] : o->m.cpuBus;
-	}
+	const uint8_t* const part = o->pages[o->at >> 8 & 255];
+	return o->at & 0x10000 ? (uint8_t) o->at : part ? part[o->at & 0xFF] : o->m.cpuBus;
 #endif
 	const uint8_t* const page = o->reads[o->at >> 12 & 15];
 	return o->at & 0x10000 ? (uint8_t) o->at : page ? page[o->at & 0xFFF] : o->m.cpuBus;
@@ -524,7 +526,7 @@ static __attribute__((noinline)) void writePort(struct C64* o, unsigned a, uint8
 	m->portHeld = (uint8_t) ((m->portOut & m->portWays) | (pins & ~m->portWays));
 	m->portFades = m->clock + PORT_HOLDS;
 #if C64_IS_128
-	m->ram[is64(o) ? a : mmuRam(&m->mmu, a)] = m->vic.bus;
+	m->ram[mmuRam(&m->mmu, a)] = m->vic.bus;
 #else
 	m->ram[a] = m->vic.bus;
 #endif
@@ -610,7 +612,12 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 		tick(o);
 	}
 	uint8_t v;
+#if C64_IS_128
+	const uint8_t* const part = o->pages[a >> 8];
+	const uint8_t* const page = part ? part - (a & 0xF00) : NULL;
+#else
 	const uint8_t* const page = o->reads[a >> 12];
+#endif
 	if (__builtin_expect(a < 2, 0)) {
 		if (a == 1 && !o->m.play && wantsDongle(o)) {
 			o->m.play = true;
@@ -646,7 +653,12 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 	tick(o);
 #endif
 	m->cpuBus = v;
+#if C64_IS_128
+	uint8_t* const part = o->pagesTo[a >> 8];
+	uint8_t* const page = part ? part - (a & 0xF00) : NULL;
+#else
 	uint8_t* const page = o->writes[a >> 12];
+#endif
 	if (__builtin_expect(a < 2, 0)) {
 		writePort(o, a, v);
 	} else if (__builtin_expect(page != NULL, 1)) {
@@ -734,7 +746,13 @@ void c64Power(struct C64* o) {
 	struct C64Machine* const m = &o->m;
 	enum SidModel const sid = m->sid.model == SID_8580 ? SID_8580 : SID_6581;
 	uint8_t const muted = m->sid.muted;
+#if C64_IS_128
+	uint8_t const caps = m->caps, wide = m->wide;
 	memset(m, 0, sizeof(*m));
+	m->caps = caps, m->wide = wide;
+#else
+	memset(m, 0, sizeof(*m));
+#endif
 	// The RAM comes up with 64 bytes of 0 and 64 of FF in turn, the other way round in every other 16 KB: a loader that looks for
 	// cartridges by what's left of it wants FF first at D000
 	for (unsigned a = 0; a < sizeof(m->ram); a++) {
@@ -757,7 +775,7 @@ void c64Power(struct C64* o) {
 	o->samples = 0;
 	drivePower(&o->drive, c64Hz(o));
 #if C64_IS_128
-	vdcPower(&m->vdc);
+	vdcPower(&m->vdc, true);
 	zBoard = o;
 	z80Power(MOSFET_NMOS);
 #endif
@@ -941,6 +959,9 @@ void c64Frame(struct C64* o) {
 	}
 	m->vic.frame = 0;
 	m->frame++;
+#if C64_IS_128
+	vdcSync(o);
+#endif
 	judgeLooks(m);
 	sidSync(o);
 	if (o->drive.rom) {
@@ -1015,6 +1036,7 @@ void c64Loaded(struct C64* o) {
 #if C64_IS_128
 	mmuLoaded(&m->mmu);
 	vdcLoaded(&m->vdc);
+	m->vdcAt = m->vdcAt > m->clock || m->clock - m->vdcAt > 0x10000 ? m->clock : m->vdcAt;
 	zBoard = o;
 	z80Loaded();
 	m->zPart &= 1, m->speed &= 3, m->half &= 1, m->moreLines &= 7, m->waits = m->waits != 0, m->caps = m->caps != 0, m->wide = m->wide != 0;

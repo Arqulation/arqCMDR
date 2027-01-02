@@ -104,6 +104,7 @@ struct C64Machine {
 	struct Mmu mmu;
 	struct Z80 second;
 	struct Vdc vdc;
+	uint64_t vdcAt;            // how far that has been run
 	uint8_t zPart;             // what's left over of the Z80's clock
 	uint8_t waits;             // the 8502 hasn't had the bus since the reset
 	uint8_t speed, half;       // D030: 1 for 2 MHz; and whether the CPU has had the first half of this cycle
@@ -154,6 +155,7 @@ struct C64 {
 	const uint8_t* lastPage;
 	uint8_t* lastTo;
 	uint8_t *colorCpu, *colorVic;
+	uint8_t wide[VDC_LINES][VDC_DOTS];  // the 80-column chip's picture
 #endif
 };
 

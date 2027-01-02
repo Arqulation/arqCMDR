@@ -17,50 +17,81 @@ static void zTick(unsigned clocks) {
 	}
 }
 
-// In bank 0 its first 4 KB are its own ROM, which is the part of the KERNAL's at D000, and the colors are at 1000 too while the chips are there
-static bool zRom(const struct C64* o, unsigned a) { return a < 0x1000 && !(o->m.mmu.config & 0x40); }
-static bool zColors(const struct C64* o, unsigned a) { return a >> 10 == 4 && !(o->m.mmu.config & 0x41); }
+// Where bank 0 is asked for, its first 4 KB are its own ROM, the part of the KERNAL's at D000. The colors are at 1000 too while the chips are there, in
+// either bank. This and what follows is as VICE's test programs found it on C128s
+static bool zRom(const struct C64* o, unsigned a) { return a < 0x1000 && !(o->m.mmu.config & 0xC0); }
+static bool zColors(const struct C64* o, unsigned a) { return a >> 10 == 4 && !(o->m.mmu.config & 1); }
 
-static uint8_t zRead(unsigned a) {
-	struct C64* const o = zBoard;
-	o->at = a;
-	if (zRom(o, a)) {
-		return o->roms.kernal128[0x1000 + a];
-	}
-	if (zColors(o, a)) {
-		return (uint8_t) (o->colorCpu[a & 0x3FF] | (o->m.vic.bus & 0xF0));
-	}
-	if (a >> 12 == 13 && !(o->m.mmu.config & 1)) {
-		return o->m.ram[mmuRam(&o->m.mmu, a)];  // (it has the chips by IN and OUT. What's here to read: assumed)
-	}
+// It has the chips by IN and OUT only, and then always, in C64 mode too. Without the MMU's I/O bit the MMU can't be read there, but it can be written
+static bool zDark(const struct C64* o, unsigned a) { return !is64(o) && a >> 8 == 0xD5 && o->m.mmu.config & 1; }
+
+static uint8_t zMemory(struct C64* o, unsigned a) {
 	const uint8_t* const page = o->pages[a >> 8];
-	return page ? page[a & 0xFF] : readRest(o, a);
+	if (page) {
+		return page[a & 0xFF];
+	}
+	if (is64(o)) {
+		return a >> 12 == 13 && o->io ? readIo(o, a) : o->m.vic.bus;
+	}
+	return a >> 12 == 13 ? o->m.ram[mmuRam(&o->m.mmu, a)] : readRest(o, a);
 }
 
-static void zWrite(unsigned a, uint8_t v) {
-	struct C64* const o = zBoard;
-	o->at = 0x10000u | v;
-	if (zRom(o, a)) {
-		o->m.ram[0xD000 + a] = v;  // (the MMU has moved the address, and there's no ROM to write to)
-	} else if (zColors(o, a)) {
-		o->colorCpu[a & 0x3FF] = v & 15;
+static void zMemoryWrite(struct C64* o, unsigned a, uint8_t v) {
+	uint8_t* const page = o->pagesTo[a >> 8];
+	if (page) {
+		page[a & 0xFF] = v;
+	} else if (is64(o)) {
+		if (a >> 12 == 13 && o->io) {
+			writeIo(o, a, v);
+		}
 	} else if (a >> 12 == 13) {
 		o->m.ram[mmuRam(&o->m.mmu, a)] = v;
-	} else if (o->pagesTo[a >> 8]) {
-		o->pagesTo[a >> 8][a & 0xFF] = v;
 	} else {
 		writeRest(o, a, v);
 	}
 }
 
-// (The chips are there whatever the configuration says: assumed)
-static uint8_t zIn(unsigned a) { return zBoard->at = a, a >> 12 == 13 ? readIo(zBoard, a) : zRead(a); }
-static void zOut(unsigned a, uint8_t v) {
+static uint8_t zRead(unsigned a) {
+	struct C64* const o = zBoard;
+	o->at = a;
+	if (!is64(o) && zRom(o, a)) {
+		return o->roms.kernal128[0x1000 + a];
+	}
+	return zColors(o, a) ? (uint8_t) (o->colorCpu[a & 0x3FF] | (o->m.vic.bus & 0xF0)) : zMemory(o, a);
+}
+
+static void zWrite(unsigned a, uint8_t v) {
+	struct C64* const o = zBoard;
+	o->at = 0x10000u | v;
+	if (!is64(o) && zRom(o, a)) {
+		o->m.ram[0xD000 + a] = v;  // (the MMU has moved the address, and there's no ROM to write to)
+		return;
+	}
+	if (zColors(o, a)) {
+		o->colorCpu[a & 0x3FF] = v & 15;  // (and the RAM there gets it as well)
+	}
+	zMemoryWrite(o, a, v);
+}
+
+static uint8_t zIn(unsigned a) {
+	struct C64* const o = zBoard;
+	o->at = a;
 	if (a >> 12 == 13) {
-		zBoard->at = 0x10000u | v;
-		writeIo(zBoard, a, v);
+		return zDark(o, a) ? o->m.vic.bus : readIo(o, a);
+	}
+	// (Its ROM isn't there for these, but the address is still moved)
+	return !is64(o) && zRom(o, a) ? o->m.ram[0xD000 + a] : zMemory(o, a);
+}
+
+static void zOut(unsigned a, uint8_t v) {
+	struct C64* const o = zBoard;
+	o->at = 0x10000u | v;
+	if (a >> 12 == 13) {
+		writeIo(o, a, v);
+	} else if (!is64(o) && zRom(o, a)) {
+		o->m.ram[0xD000 + a] = v;
 	} else {
-		zWrite(a, v);
+		zMemoryWrite(o, a, v);
 	}
 }
 

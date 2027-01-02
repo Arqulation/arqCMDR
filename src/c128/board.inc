@@ -53,6 +53,29 @@ static void map128(struct C64* o) {
 	o->colorCpu = m->color + (port & 1 ? 0x400 : 0), o->colorVic = m->color + (port & 2 ? 0x400 : 0);
 }
 
+// The same in C64 mode, where the MMU can't be reached but still moves the RAM: measured
+static void mapMoved(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	for (unsigned n = 0; n < 256; n++) {
+		const uint8_t* const plain = m->ram + (n & 0xF0) * 0x100;
+		const uint8_t* const from = o->reads[n >> 4];
+		uint8_t* const to = o->writes[n >> 4];
+		uint8_t* const moved = m->ram + mmuRam(&m->mmu, n << 8);
+		o->pages[n] = from == plain ? moved : from ? from + (n & 15) * 0x100 : NULL;
+		o->pagesTo[n] = to == plain ? moved : to ? to + (n & 15) * 0x100 : NULL;
+	}
+	for (unsigned n = 0; n < 4; n++) {
+		bool const ram = o->vicReads[n] >= m->ram && o->vicReads[n] < m->ram + 0x10000;
+		o->vicReads[n] += ram ? mmuVicBank(&m->mmu) : 0;
+	}
+}
+
+static void vdcSync(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	vdcRun(&m->vdc, (uint32_t) (m->clock - m->vdcAt), videos[o->video].hz, o->draw ? o->wide[0] : NULL);
+	m->vdcAt = m->clock;
+}
+
 // The registers that only the C128 has. False where the address is one the C64 has too
 static bool readMore(struct C64* o, unsigned a, uint8_t* v) {
 	struct C64Machine* const m = &o->m;
@@ -64,7 +87,7 @@ static bool readMore(struct C64* o, unsigned a, uint8_t* v) {
 		}
 		return false;
 	case 5: *v = is64(o) ? 0xFF : mmuRead(&m->mmu, a, mmuLines(m)); return true;
-	case 6: *v = vdcRead(&m->vdc, a, m->vic.raster < 51 || m->vic.raster > 250); return true;  // (its own timing: later)
+	case 6: vdcSync(o), *v = vdcRead(&m->vdc, a); return true;
 	case 7: *v = 0xFF; return true;
 	default: return false;
 	}
@@ -90,7 +113,7 @@ static bool writeMore(struct C64* o, unsigned a, uint8_t v) {
 			map(o);
 		}
 		return true;
-	case 6: vdcWrite(&m->vdc, a, v); return true;
+	case 6: vdcSync(o), vdcWrite(&m->vdc, a, v); return true;
 	case 7: o->told = (a & 0xFFF) == 0x7FF ? v : o->told; return true;
 	default: return false;
 	}

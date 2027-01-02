@@ -5,6 +5,7 @@
 // Runs the C128 without a frontend: c128run ROMS [file] [-n] [-f frames] [-s every] [-o name] [-e] [-h] [-l] [-i] [-t TEXT] [-k FRAME:KEY[:FRAMES]] [-K FRAME:KEY[:FRAMES]]
 // ROMS is a folder with basic64, kernal64, chargen, basiclo, basichi, kernal and maybe dos1541. A .prg is loaded, others go in the drive.
 // -n: NTSC. -s: a picture every so many frames. -e ends with what a test program writes to D7FF; -h prints a hash of all pictures and sound.
+// -w starts it with the 80-column screen.
 // -i lists the addresses it waits at.
 // -t types a line at frame 250 (/ is Return). -k holds a key by its number in enum C64Key, -K one in enum C128Key. -l saves and loads the state before every frame.
 // The text on its 40-column screen is printed at the end.
@@ -60,6 +61,24 @@ static void picture(const struct C128* o, const char* name, unsigned frame) {
 	fclose(f);
 }
 
+// The 80-column chip's, each line twice
+static void pictureWide(const struct C128* o, const char* name, unsigned frame) {
+	char path[1024];
+	snprintf(path, sizeof(path), "%s-w%06u.ppm", name, frame);
+	FILE* const f = fopen(path, "wb");
+	if (!f) {
+		return;
+	}
+	fprintf(f, "P6\n%d %d\n255\n", VDC_DOTS, 2 * 320);
+	for (unsigned y = 0; y < 2 * 320; y++) {
+		for (unsigned x = 0; x < VDC_DOTS; x++) {
+			unsigned const c = o->wide[y / 2][x], light = c & 1 ? 85 : 0;
+			fputc((int) ((c & 8 ? 170 : 0) + light), f), fputc((int) ((c & 4 ? 170 : 0) + light), f), fputc((int) ((c & 2 ? 170 : 0) + light), f);
+		}
+	}
+	fclose(f);
+}
+
 static void screen(const struct C128* o) {
 	for (unsigned y = 0; y < 25; y++) {
 		char line[41] = { 0 };
@@ -85,7 +104,7 @@ int main(int argc, char** argv) {
 	}
 	const char *name = "c128", *type = NULL;
 	unsigned frames = 300, every = 0, keys[32][4], keyCount = 0;
-	bool ends = false, hashes = false, keeps = false, idle = false;
+	bool ends = false, hashes = false, keeps = false, wide = false, idle = false;
 	for (int i = 2; i < argc; i++) {
 		const char* const a = argv[i];
 		if (a[0] != '-') {
@@ -107,6 +126,7 @@ int main(int argc, char** argv) {
 		case 'e': ends = true; break;
 		case 'h': hashes = true; break;
 		case 'l': keeps = true; break;
+		case 'w': wide = true; break;
 		case 'i': idle = true; break;
 		case 'f': frames = (unsigned) atoi(argv[++i]); break;
 		case 's': every = (unsigned) atoi(argv[++i]); break;
@@ -130,6 +150,7 @@ int main(int argc, char** argv) {
 	if (!c128Runs(&o)) {
 		return 2;
 	}
+	c128More(&o, C128_KEY_80_COLUMNS, wide);
 	c128Power(&o);
 	uint32_t hash = 0;
 	unsigned frame = 0;
@@ -163,6 +184,7 @@ int main(int argc, char** argv) {
 		}
 		if (every && !((frame + 1) % every)) {
 			picture(&o, name, frame + 1);
+			pictureWide(&o, name, frame + 1);
 		}
 	}
 	screen(&o);

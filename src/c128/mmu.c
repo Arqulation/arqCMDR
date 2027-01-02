@@ -27,7 +27,7 @@ uint8_t mmuRead(const struct Mmu* u, unsigned a, uint8_t lines) {
 	}
 	case 6: return u->sharing;
 	case 7: case 9: return u->page[(a - 7) / 2];
-	case 8: case 10: return u->bankNext[(a - 8) / 2] | 0xF0;  // (the unused bits: assumed)
+	case 8: case 10: return u->bank[(a - 8) / 2] | 0xF0;  // (the one that counts, not one that waits: measured. The unused bits: assumed)
 	case 11: return VERSION;
 	default: return 0xFF;  // assumed
 	}
@@ -79,13 +79,13 @@ uint32_t mmuRam(const struct Mmu* u, unsigned a) {
 	unsigned const size = sizes[u->sharing & 3];
 	bool const shared = (u->sharing & 4 && a < size) || (u->sharing & 8 && a >= 0x10000 - size);
 	unsigned page = a >> 8, bank = shared ? 0 : u->config >> 6 & 1;
-	if (page < 2) {
+	if (page < 2 && !(u->mode & MMU_C64)) {
 		// (Shared memory goes before a pointer's bank, not before its page)
 		bank = shared ? 0 : u->bank[page];
 		page = u->page[page];
 	} else {
-		// The page that one of the two is at is where that one was. Only in its own bank: assumed
-		for (unsigned n = 0; n < 2; n++) {
+		// In C64 mode only this half of it works, for pages 0 and 1 too: measured. The page that one of the two is at is where that one was, the second's first if both are there (measured). Only in its own bank: assumed
+		for (unsigned n = 2; n--;) {
 			if (page == u->page[n] && bank == u->bank[n]) {
 				page = n;
 				break;
