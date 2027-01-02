@@ -5,6 +5,7 @@
 // The PET as one of the machines
 
 #include "pet.h"
+#include "model.h"
 #include "machine.h"
 #include "t64.h"
 
@@ -64,30 +65,6 @@ static unsigned claims(const struct MachineGame* g) {
 
 // --- The model a program is for
 
-// cc65's start, and its screen is the 8032's in the games there are
-static bool compiled(const uint8_t* p, size_t size) {
-	static const uint8_t start[] = { 0x9E, '1', '0', '3', '7', 0, 0, 0, 0xA2, 0x19, 0xB5, 0x55, 0x9D };
-	enum { LINE = 6 };
-	return size > LINE + sizeof(start) && !memcmp(p + LINE, start, sizeof(start));
-}
-
-// A word that only BASIC 4 has
-static bool usesBasic4(const uint8_t* p, size_t size) {
-	enum { LINK = 4, FIRST = 0xCC, LAST = 0xDA, REM = 0x8F, DATA = 0x83 };
-	for (size_t at = 2; at + LINK < size && p[at + 1];) {
-		bool quoted = false, skip = false;
-		for (at += LINK; at < size && p[at]; at++) {
-			quoted ^= p[at] == '"';
-			skip |= !quoted && (p[at] == REM || p[at] == DATA);
-			if (!quoted && !skip && p[at] >= FIRST && p[at] <= LAST) {
-				return true;
-			}
-		}
-		at++;
-	}
-	return false;
-}
-
 static bool has(const struct MachineGame* g, unsigned model) { return g->roms[sets[model][0]] && g->roms[sets[model][1]] && g->roms[sets[model][2]]; }
 
 static void part(const uint8_t* rom, unsigned at, unsigned size) {
@@ -120,8 +97,8 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 			return false;
 		}
 	}
-	unsigned model = petModel >= 0 && petModel < PET_MODELS ? (unsigned) petModel : !pet.program ? PET_3032 : compiled(pet.program, pet.programSize) ? PET_8032 :
-		usesBasic4(pet.program, pet.programSize) ? PET_4032 : PET_3032;
+	unsigned model = petModel >= 0 && petModel < PET_MODELS ? (unsigned) petModel : g->tape ? petModelOfTape(g->tape) :
+		pet.program ? petModelOf(pet.program, pet.programSize) : PET_3032;
 	static const uint8_t others[] = { PET_3032, PET_4032, PET_2001, PET_8032 };
 	for (unsigned n = 0; n < sizeof(others) && !has(g, model); n++) {
 		model = has(g, others[n]) ? others[n] : model;
