@@ -109,8 +109,9 @@ static void retrace(struct Pet* o, bool shows) {
 }
 
 static inline void character(struct Pet* o, uint8_t* to, uint8_t c, unsigned line, bool set, bool turned) {
+	// (Lines after a character's eighth are dark, also where it's turned)
 	uint8_t bits = line < 8 ? o->roms.chars[(set ? 0x400 : 0) + (c & 127) * 8 + line] : 0;
-	bits ^= (c & 0x80 ? 0xFF : 0) ^ (turned ? 0xFF : 0);
+	bits ^= line >= 8 ? 0 : (c & 0x80 ? 0xFF : 0) ^ (turned ? 0xFF : 0);
 	for (unsigned n = 0; n < 8; n++) {
 		to[n] = bits >> (7 - n) & 1;
 	}
@@ -146,9 +147,13 @@ static inline void crtc(struct Pet* o) {
 	struct Mc6845* const c = &m->crtc;
 	bool const was = c->vsync;
 	mc6845Step(c);
+	// (Counted, since a program can change a row's height on the way)
+	if (!c->column) {
+		m->line = c->row || c->line ? (uint16_t) (m->line + (m->line < PET_LINES_MOST)) : 0;
+	}
 	if (c->de && o->draw) {
 		enum { NOT_TURNED = 0x1000 };
-		unsigned const y = c->row * ((c->regs[9] & 31) + 1u) + c->line, x = c->column;
+		unsigned const y = m->line, x = c->column;
 		if (y < PET_LINES_MOST && x < SHOWN_COLUMNS) {
 			unsigned const at = (c->ma & 0x3FF) * 2;
 			bool const set = viaOutCa2(&m->via);
@@ -479,7 +484,7 @@ void petLoaded(struct Pet* o) {
 	m->sampleAt = m->sampleAt <= m->soundAt || m->sampleAt - m->soundAt > PET_SAMPLE_CYCLES ? m->soundAt + PET_SAMPLE_CYCLES : m->sampleAt;
 	m->soundHigh = m->soundHigh <= PET_SAMPLE_CYCLES ? m->soundHigh : 0;
 	m->soundRest = m->soundRest > -(1 << 22) && m->soundRest < 1 << 22 ? m->soundRest : 0;
-	m->column = m->column < LINE_CYCLES ? m->column : 0, m->line = m->line < LINES ? m->line : 0;
+	m->column = m->column < LINE_CYCLES ? m->column : 0, m->line = m->line < (m->model == PET_8032 ? PET_LINES_MOST + 1 : LINES) ? m->line : 0;
 	m->speaker = m->speaker != 0, m->turned = m->turned != 0;
 	m->started = m->started <= STARTED ? m->started : STARTED;
 	m->typed[sizeof(m->typed) - 1] = 0;
