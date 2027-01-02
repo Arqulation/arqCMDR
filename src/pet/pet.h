@@ -49,8 +49,10 @@ struct PetMachine {
 	uint8_t started, asks, turned;
 	char typed[16];
 	uint8_t typedTo;
+	uint8_t banks;             // the 8096's register at FFF0: which of its other 64 KB are in, from 8000 on
 	uint8_t screen[0x800];
 	uint8_t ram[0x8000];
+	uint8_t more[0x10000];     // (the 8096 is an 8032 with this, so the 8032 here has it)
 };
 
 struct Pet {

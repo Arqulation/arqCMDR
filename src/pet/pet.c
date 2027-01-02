@@ -12,7 +12,10 @@ enum { A_SENSE = 0x10, A_EOI = 0x40 };
 // The 6522's port B
 enum { B_NDAC = 1, B_NRFD_OUT = 2, B_ATN_OUT = 4, B_RETRACE = 0x20, B_NRFD = 0x40, B_DAV = 0x80 };
 enum { LINE_CYCLES = 64, LINES = 260, SHOWN_LINES = 200, SHOWN_COLUMNS = 40 };
-enum { SCREEN = 0x8000, SCREEN_ENDS = 0x9000, IO = 0xE800, IO_ENDS = 0xF000, TELLS = 0x8BFF };
+enum { SCREEN = 0x8000, SCREEN_ENDS = 0x9000, IO = 0xE800, IO_ENDS = 0xF000, TELLS = 0x8BFF, BANKS = 0xFFF0 };
+// The 8096's register: the other memory is in, with the inputs and outputs or the screen still in front of it, and which of its four parts of 16 KB
+// are at C000 and at 8000. The last two keep those two from being written
+enum { BANKS_IN = 0x80, IO_SHOWS = 0x40, SCREEN_SHOWS = 0x20, HIGH_PART = 8, LOW_PART = 4, HIGH_KEPT = 2, LOW_KEPT = 1 };
 
 unsigned petLines(const struct Pet* o) {
 	unsigned const lines = o->m.model == PET_8032 ? o->m.crtc.regs[6] * ((o->m.crtc.regs[9] & 31) + 1u) : SHOWN_LINES;
@@ -256,6 +259,29 @@ static __attribute__((noinline)) void writeIo(struct Pet* o, unsigned a, uint8_t
 	plan(o);
 }
 
+static void map(struct Pet* o);
+
+// Where the other memory has an address, or NULL where it isn't in
+static inline uint8_t* banked(struct PetMachine* m, unsigned a) {
+	if (!(m->banks & BANKS_IN) || a < SCREEN || (a < SCREEN_ENDS && m->banks & SCREEN_SHOWS) || (a >= IO && a < IO_ENDS && m->banks & IO_SHOWS)) {
+		return NULL;
+	}
+	bool const high = a >= 0xC000;
+	return m->more + (high ? 0x8000 + (m->banks & HIGH_PART ? 0x4000 : 0) : m->banks & LOW_PART ? 0x4000 : 0) + (a & 0x3FFF);
+}
+
+static __attribute__((noinline)) void writeBanks(struct Pet* o, unsigned a, uint8_t v) {
+	struct PetMachine* const m = &o->m;
+	uint8_t* const to = banked(m, a);
+	if (to && !(m->banks & (a >= 0xC000 ? HIGH_KEPT : LOW_KEPT))) {
+		*to = v;
+	}
+	if (a == BANKS) {
+		m->banks = v;
+		map(o);
+	}
+}
+
 static inline void tick(struct Pet* o) {
 	o->m.clock++;
 	if (o->m.model == PET_8032) {
@@ -279,6 +305,8 @@ static inline void cpuWrite(struct Pet* o, unsigned a, uint8_t v) {
 	o->m.bus = v;
 	if (__builtin_expect(a < SCREEN, 1)) {
 		o->m.ram[a] = v;
+	} else if (o->m.model == PET_8032 && (a == BANKS || banked(&o->m, a))) {
+		writeBanks(o, a, v);
 	} else if (a < SCREEN_ENDS) {
 		o->told = a == TELLS ? v : o->told;
 		o->m.screen[a & (o->m.model == PET_8032 ? 0x7FF : 0x3FF)] = v;
@@ -301,7 +329,8 @@ static inline void cpuWrite(struct Pet* o, unsigned a, uint8_t v) {
 static void map(struct Pet* o) {
 	for (unsigned n = 0; n < 32; n++) {
 		unsigned const a = n << 11;
-		o->reads[n] = a < SCREEN ? o->m.ram + a : a < SCREEN_ENDS ? o->m.screen : a >= IO && a < IO_ENDS ? NULL : o->roms.at[(a - SCREEN_ENDS) >> 11];
+		const uint8_t* const other = banked(&o->m, a);
+		o->reads[n] = other ? other : a < SCREEN ? o->m.ram + a : a < SCREEN_ENDS ? o->m.screen : a >= IO && a < IO_ENDS ? NULL : o->roms.at[(a - SCREEN_ENDS) >> 11];
 	}
 }
 
@@ -327,6 +356,7 @@ static void restart(struct Pet* o) {
 	drive31Reset(&o->drive);
 	busMoves(o);
 	deckMotor(&o->deck, &m->deck, m->clock, false);
+	m->banks = 0;
 	map(o);
 	plan(o);
 	c6502Reset(o, &m->cpu);
@@ -513,6 +543,7 @@ void petLoaded(struct Pet* o) {
 	m->soundHigh = m->soundHigh <= PET_SAMPLE_CYCLES ? m->soundHigh : 0;
 	m->soundRest = m->soundRest > -(1 << 22) && m->soundRest < 1 << 22 ? m->soundRest : 0;
 	m->column = m->column < LINE_CYCLES ? m->column : 0, m->line = m->line < (m->model == PET_8032 ? PET_LINES_MOST + 1 : LINES) ? m->line : 0;
+	m->banks = m->model == PET_8032 ? m->banks : 0;
 	m->speaker = m->speaker != 0, m->turned = m->turned != 0;
 	m->started = m->started <= STARTED ? m->started : STARTED;
 	m->typed[sizeof(m->typed) - 1] = 0;
