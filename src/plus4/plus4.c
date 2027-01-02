@@ -319,9 +319,9 @@ static bool program(struct Plus4* o) {
 		}
 		ram[LINK] = (uint8_t) (a + 1), ram[LINK + 1] = (uint8_t) ((a + 1) >> 8);
 	}
-	// (A byte or two more than the program are a slip of the copy's. They'd make BASIC lose its variables when it moves the program for a bitmap)
+	// (One started at an address isn't BASIC's.) A byte or two more than the program are a slip of the copy's. They'd make BASIC lose its variables when it moves the program for a bitmap
 	enum { SLIP = 2 };
-	unsigned const lines = basic ? basicLinks(ram, BASIC, last) : last, end = last - lines <= SLIP ? lines : last;
+	unsigned const lines = basic && !o->startsAt ? basicLinks(ram, BASIC, last) : last, end = last - lines <= SLIP ? lines : last;
 	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0x9D };
 	for (unsigned n = 0; basic && n < sizeof(ends); n++) {
 		o->m.ram[ends[n]] = (uint8_t) end;

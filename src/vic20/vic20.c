@@ -431,7 +431,7 @@ static bool program(struct Vic20* o) {
 		}
 	}
 	enum { STARTS = 0x2B, LAST = 0x8000 };  // where BASIC keeps where its program is
-	if (at == (o->m.ram[STARTS] | (unsigned) o->m.ram[STARTS + 1] << 8) && end <= LAST) {
+	if (!o->start && at == (o->m.ram[STARTS] | (unsigned) o->m.ram[STARTS + 1] << 8) && end <= LAST) {
 		basicLinks(o->m.ram, at, end);
 	}
 	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0xAE };
