@@ -47,6 +47,7 @@ struct MachinePicture {
 	unsigned pitch, width, height;
 	unsigned left, right, top, bottom;
 	double aspect;  // a dot's width by its height
+	unsigned colors; // what's added to each byte for its number in the palette
 };
 
 struct Machine {
@@ -72,12 +73,13 @@ struct Machine {
 	const int16_t* (*sound)(size_t* samples);
 	void (*picture)(struct MachinePicture* out);
 	void (*palette)(uint32_t out[256]);  // 0xRRGGBB
-	void (*press)(enum C64Key key, bool held);
+	void (*press)(enum C64Key key, bool held);  // from C64_KEYS_ALL on they are the C128's own (enum C128Key)
 	void (*pads)(uint8_t first, uint8_t second);  // its joystick ports, in its own order
 	unsigned padCount;
 	unsigned (*stickPort)(void);  // the one the program uses, from 0
 	void (*pots)(unsigned port, uint8_t x, uint8_t y);
 	bool (*usesPaddles)(void);
+	struct Sid* sid;              // for the sound options
 	uint8_t* turned;              // whether the player uses the stick as one, in its state
 	const uint8_t* potPorts;      // the ports the program last read those of, a bit each; NULL with one port
 	void (*insertTape)(const struct ArqTape* tape);
@@ -100,5 +102,11 @@ extern struct C64 c64;
 #endif
 // The VIC-20's memory beyond its own, for the next time it's opened: a set of VIC20_3K and so on, or -1 for what the game wants
 extern int vic20Memory;
+// The C128's 40/80 DISPLAY key is down, for the next time it's switched on
+extern bool c128Wide;
+// The C128's own keys, by the names of its enum (c128.h), which the frontend's side can't include
+#define C128_KEY_NUMBERS(X) \
+	X(HELP) X(PAD_8) X(PAD_5) X(TAB) X(PAD_2) X(PAD_4) X(PAD_7) X(PAD_1) X(ESCAPE) X(PAD_PLUS) X(PAD_MINUS) X(LINE_FEED) X(PAD_ENTER) X(PAD_6) X(PAD_9) X(PAD_3) \
+	X(ALT) X(PAD_0) X(PAD_PERIOD) X(UP) X(DOWN) X(LEFT) X(RIGHT) X(NO_SCROLL) X(CAPS)
 
 #endif

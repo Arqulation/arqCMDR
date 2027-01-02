@@ -12,6 +12,7 @@
 #include <strings.h>
 
 static struct C128 c128;
+bool c128Wide;
 
 enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, ROMS };
 static const struct MachineRom roms[ROMS] = {
@@ -76,7 +77,10 @@ static bool runs(void) { return c128Runs(&c128); }
 static void setVideo(enum C64Video video) { c128SetVideo(&c128, video); }
 static bool pal(void) { return c128.video == C64_PAL || c128.video == C64_PAL_N; }
 static void setAutostart(bool on) { c128.autostart = on; }
-static void power(void) { c128Power(&c128); }
+static void power(void) {
+	c128More(&c128, C128_KEY_80_COLUMNS, c128Wide);
+	c128Power(&c128);
+}
 
 static void frame(bool draw) {
 	c128.draw = draw;
@@ -91,15 +95,58 @@ static const int16_t* sound(size_t* samples) {
 	return c128.sound;
 }
 
+// Whether the KERNAL's text goes to the 80-column screen (its flag at D7)
+static bool wide(void) { return !(c128.m.mmu.mode & MMU_C64) && c128.m.ram[0xD7] & 0x80; }
+
+static void pictureWide(struct MachinePicture* out) {
+	struct VdcShown s = vdcShown(&c128.m.vdc);
+	// (What can't be a picture, as while a program sets it up, is the usual one)
+	if (s.width < 320 || s.height < 100 || s.x < 32 || s.x + s.width + 32 > VDC_DOTS || s.y < 16 || s.y + s.height + 16 > VDC_LINES) {
+		s = (struct VdcShown) { .x = 200, .y = 64, .width = 640, .height = 200, .lines = s.lines };
+	}
+	// (Its dots are 16 MHz. Half a line is one of the two that a television has)
+	*out = (struct MachinePicture) { .dots = c128.wide[0], .pitch = VDC_DOTS, .width = s.x + s.width + 32, .height = s.y + s.height + 16, .left = s.x, .right = 32,
+		.top = s.y, .bottom = 16, .aspect = (s.lines > 288 ? 7375000.0 : 135000000.0 / 22.0) * 2 / VDC_HZ, .colors = 16 };
+}
+
 static void picture(struct MachinePicture* out) {
+	if (wide()) {
+		pictureWide(out);
+		return;
+	}
 	unsigned const rows = c128Rows(&c128), top = vic2Top((enum Vic2Model) c128.m.vic.model);
 	// (A dot is an eighth of a cycle; 7.375 and 6.136 MHz are square ones on 50 and 60 Hz televisions)
 	*out = (struct MachinePicture) { .dots = c128.picture[0], .pitch = VIC2_DOTS, .width = VIC2_LEFT + 320 + 32, .height = rows, .left = VIC2_LEFT, .right = 32,
 		.top = top, .bottom = rows - top - 200, .aspect = (pal() ? 7375000.0 : 135000000.0 / 22.0) / (8.0 * c128Hz(&c128)) };
 }
 
-static void palette(uint32_t out[256]) { paletteVic2(out); }
-static void press(enum C64Key key, bool held) { c128Key(&c128, key, held); }
+// (The 80-column chip's are after the others)
+static void palette(uint32_t out[256]) {
+	paletteVic2(out);
+	paletteVdc(out + 16);
+}
+// The order of the keys as both sides have it
+#define X(name) AT_##name,
+enum { C128_KEY_NUMBERS(X) KEYS_MORE };
+#undef X
+#define X(name) _Static_assert((int) AT_##name == (int) C128_KEY_##name, "the C128's keys");
+C128_KEY_NUMBERS(X)
+#undef X
+
+static void press(enum C64Key key, bool held) {
+	static bool capsHeld;
+	if ((unsigned) key < C64_KEYS_ALL) {
+		c128Key(&c128, key, held);
+	} else if (key == C64_KEYS_ALL + C128_KEY_CAPS) {
+		// (It locks: down with one press and up with the next)
+		if (held && !capsHeld) {
+			c128More(&c128, C128_KEY_CAPS, !c128.m.caps);
+		}
+		capsHeld = held;
+	} else {
+		c128More(&c128, (enum C128Key) (key - C64_KEYS_ALL), held);
+	}
+}
 static void pads(uint8_t first, uint8_t second) { c128Pads(&c128, first, second); }
 static unsigned stickPort(void) { return c128StickPort(&c128); }
 static void pots(unsigned port, uint8_t x, uint8_t y) { c128Pots(&c128, port, x, y); }
@@ -113,6 +160,6 @@ const struct Machine machineC128 = {
 	.name = "C128", .key = "c128", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .claims = claims, .open = openGame,
 	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
 	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 2, .stickPort = stickPort, .pots = pots,
-	.usesPaddles = usesPaddles, .turned = &c128.m.turned, .potPorts = &c128.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c128.drive, .state = &c128.m,
+	.usesPaddles = usesPaddles, .sid = &c128.m.sid, .turned = &c128.m.turned, .potPorts = &c128.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c128.drive, .state = &c128.m,
 	.stateSize = sizeof(c128.m), .loaded = loaded, .ram = c128.m.ram, .ramSize = sizeof(c128.m.ram),
 };

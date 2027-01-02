@@ -155,7 +155,7 @@ struct C64 {
 	const uint8_t* lastPage;
 	uint8_t* lastTo;
 	uint8_t *colorCpu, *colorVic;
-	uint8_t wide[VDC_LINES][VDC_DOTS];  // the 80-column chip's picture
+	uint8_t wide[VDC_LINES][VDC_DOTS];  // the 80-column chip's picture, of colors from 0 to 15
 #endif
 };
 

@@ -11,4 +11,7 @@ void paletteVic2(uint32_t out[16]);
 // The VIC's
 void paletteVic(uint32_t out[16]);
 
+// The C128's 80-column chip's, by red 8, green 4, blue 2 and bright 1
+void paletteVdc(uint32_t out[16]);
+
 #endif

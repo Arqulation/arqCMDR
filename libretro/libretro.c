@@ -43,7 +43,8 @@ static uint8_t* parts[MACHINE_PARTS_MOST];  // a cartridge's or program's files
 static uint8_t* roms[MACHINE_ROMS_MOST];    // as the machine's list has them
 static bool onDisk;
 static uint16_t colors[256];
-static uint16_t video[VIC2_DOTS * VIC2_ROWS_MOST];
+enum { DOTS_MOST = 800, ROWS_MOST = 400 };  // (the C128's 80 columns)
+static uint16_t video[DOTS_MOST * ROWS_MOST];
 static bool fastTape;
 // The part of the picture that's shown
 static unsigned showX, showY, showWidth, showHeight;
@@ -80,6 +81,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Applies to the next game that's loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "none", "None" }, { "3k", "3 KB" }, { "8k", "8 KB" }, { "16k", "16 KB" }, { "24k", "24 KB" }, { "35k", "35 KB" },
 			{ NULL, NULL } }, "auto" },
+	{ "arq_cmdr_c128_screen", "C128 Screen", NULL,
+		"The screen a C128 starts with. Either way the picture shows the one its text goes to. Applies on Restart.",
+		NULL, "system", { { "40", "40 Columns" }, { "80", "80 Columns" }, { NULL, NULL } }, "40" },
 	{ "arq_cmdr_region", "Region", NULL,
 		"Auto: what the disk's loader needs, where it's a known one that works on one of them only. Else NTSC for a game whose "
 		"name says it was sold in the USA or Japan and not Europe, or that it's for the Max Machine, or whose tape says so, "
@@ -201,6 +205,20 @@ static const struct OskKey keyboardKeys[] = {
 	K("SHIFT\n\1", 5, 0, 5, RIGHT_SHIFT), K("SPACE", 5, 5, 14, SPACE), K("CRSR ~\nCRSR ^", 5, 19, 5, DOWN), K("CRSR }\nCRSR {", 5, 24, 5, RIGHT),
 };
 #undef K
+// What only the C128 has, for a page of their own. It has them in C64 mode too, where programs don't read most
+#define X(name) KEY_128_##name,
+enum { KEY_128 = C64_KEYS_ALL - 1, C128_KEY_NUMBERS(X) KEYS_MOST };
+#undef X
+#define M(label, row, x, width, key) { label, row, x, width, 0, KEY_128_##key }
+static const struct OskKey moreKeys[] = {
+	M("ESC", 0, 0, 4, ESCAPE), M("TAB", 0, 4, 4, TAB), M("ALT", 0, 8, 4, ALT), M("CAPS", 0, 12, 4, CAPS), M("7", 0, 18, 3, PAD_7),
+	M("8", 0, 21, 3, PAD_8), M("9", 0, 24, 3, PAD_9), M("+", 0, 27, 3, PAD_PLUS), M("HELP", 1, 0, 5, HELP), M("LINE", 1, 5, 5, LINE_FEED),
+	M("NO SCR", 1, 10, 6, NO_SCROLL), M("4", 1, 18, 3, PAD_4), M("5", 1, 21, 3, PAD_5), M("6", 1, 24, 3, PAD_6), M("-", 1, 27, 3, PAD_MINUS),
+	M("^", 2, 4, 4, UP), M("1", 2, 18, 3, PAD_1), M("2", 2, 21, 3, PAD_2), M("3", 2, 24, 3, PAD_3), M("ENTR", 2, 27, 3, PAD_ENTER),
+	M("{", 3, 0, 4, LEFT), M("~", 3, 4, 4, DOWN), M("}", 3, 8, 4, RIGHT), M("0", 3, 18, 6, PAD_0), M(".", 3, 24, 3, PAD_PERIOD),
+};
+#undef M
+static const struct OskPage morePage = { "C128 KEYS", moreKeys, sizeof(moreKeys) / sizeof(*moreKeys), NULL, NULL };
 static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys), "DEL", "RETURN" };
 
 // What a controller's left stick is
@@ -219,8 +237,8 @@ static enum StickJob stickJob(unsigned port) {
 static unsigned stickJobs(void) { return stickJob(0) | (unsigned) stickJob(1) << 4; }
 
 static void giveDescriptors(void) {
-	static const struct OskPage* const pages[] = { &keyboardPage };
-	oskUse(pages, loaded && oskWanted ? 1 : 0);
+	static const struct OskPage* const pages[] = { &keyboardPage, &morePage };
+	oskUse(pages, !loaded || !oskWanted ? 0 : machine == &machineC128 ? 2 : 1);
 	static struct retro_input_descriptor d[2 * (5 + 2) + BUTTONS + 2];
 	static char names[BUTTONS][24];
 	static const struct {
@@ -271,8 +289,9 @@ static bool setShown(void) {
 	unsigned const side = p.left < p.right ? p.left : p.right, sides = most < side ? most : side;
 	unsigned const above = most < p.top ? most : p.top, below = most < p.bottom ? most : p.bottom;
 	unsigned const x = p.left - sides, y = p.top - above, width = p.width - p.left - p.right + 2 * sides, height = p.height - p.top - p.bottom + above + below;
-	bool const changed = x != showX || y != showY || width != showWidth || height != showHeight;
-	showX = x, showY = y, showWidth = width, showHeight = height;
+	unsigned const wide = width < DOTS_MOST ? width : DOTS_MOST, high = height < ROWS_MOST ? height : ROWS_MOST;
+	bool const changed = x != showX || y != showY || wide != showWidth || high != showHeight;
+	showX = x, showY = y, showWidth = wide, showHeight = high;
 	return changed;
 }
 
@@ -283,12 +302,15 @@ static void readOptions(void) {
 	if (loaded && setShown()) {
 		setGeometry();
 	}
-	sidSetModel(&c64.m.sid, optionIs(environ_cb, "arq_cmdr_sid", "8580") ? SID_8580 : SID_6581);
-	static const char* const voices[] = { "arq_cmdr_voice_1", "arq_cmdr_voice_2", "arq_cmdr_voice_3" };
-	c64.m.sid.muted = 0;
-	for (int i = 0; i < 3; i++) {
-		c64.m.sid.muted |= (uint8_t) (optionIs(environ_cb, voices[i], "disabled") ? 1 << i : 0);
+	if (machine->sid) {
+		sidSetModel(machine->sid, optionIs(environ_cb, "arq_cmdr_sid", "8580") ? SID_8580 : SID_6581);
+		static const char* const voices[] = { "arq_cmdr_voice_1", "arq_cmdr_voice_2", "arq_cmdr_voice_3" };
+		machine->sid->muted = 0;
+		for (int i = 0; i < 3; i++) {
+			machine->sid->muted |= (uint8_t) (optionIs(environ_cb, voices[i], "disabled") ? 1 << i : 0);
+		}
 	}
+	c128Wide = optionIs(environ_cb, "arq_cmdr_c128_screen", "80");
 	fastTape = !optionIs(environ_cb, "arq_cmdr_tape_loading", "real");
 	firstPort = optionIs(environ_cb, "arq_cmdr_port", "1") ? 0 : optionIs(environ_cb, "arq_cmdr_port", "2") ? 1 : -1;
 	plugged = optionIs(environ_cb, "arq_cmdr_controller", "joystick") ? PLUG_JOYSTICK : optionIs(environ_cb, "arq_cmdr_controller", "paddles") ? PLUG_PADDLES :
@@ -354,8 +376,8 @@ static void getGeometry(struct retro_game_geometry* g) {
 	memset(g, 0, sizeof(*g));
 	g->base_width = showWidth;
 	g->base_height = showHeight;
-	g->max_width = VIC2_DOTS;
-	g->max_height = VIC2_ROWS_MOST;
+	g->max_width = machine == &machineC128 ? DOTS_MOST : VIC2_DOTS;
+	g->max_height = machine == &machineC128 ? ROWS_MOST : VIC2_ROWS_MOST;
 	struct MachinePicture p;
 	machine->picture(&p);
 	g->aspect_ratio = (float) (g->base_width * p.aspect / g->base_height);
@@ -380,10 +402,10 @@ unsigned retro_get_region(void) {
 
 // --- Input
 
-static bool keysDown[C64_KEYS_ALL];
+static bool keysDown[KEYS_MOST];
 
 static void press(int key) {
-	if (key >= 0 && key < C64_KEYS_ALL) {
+	if (key >= 0 && key < KEYS_MOST) {
 		keysDown[key] = true;
 	}
 }
@@ -415,7 +437,14 @@ static const struct KeysHeld heldKeys[] = {
 	{ RETROK_F3, C64_KEY_F3, -1 }, { RETROK_F4, C64_KEY_F3, C64_KEY_LEFT_SHIFT }, { RETROK_F5, C64_KEY_F5, -1 },
 	{ RETROK_F6, C64_KEY_F5, C64_KEY_LEFT_SHIFT }, { RETROK_F7, C64_KEY_F7, -1 }, { RETROK_F8, C64_KEY_F7, C64_KEY_LEFT_SHIFT },
 	{ RETROK_DOWN, C64_KEY_DOWN, -1 }, { RETROK_UP, C64_KEY_DOWN, C64_KEY_RIGHT_SHIFT }, { RETROK_RIGHT, C64_KEY_RIGHT, -1 },
-	{ RETROK_LEFT, C64_KEY_RIGHT, C64_KEY_RIGHT_SHIFT }, { RETROK_UNKNOWN, -1, -1 },
+	{ RETROK_LEFT, C64_KEY_RIGHT, C64_KEY_RIGHT_SHIFT },
+	// (The C128's own, which the others don't have)
+	{ RETROK_KP0, KEY_128_PAD_0, -1 }, { RETROK_KP1, KEY_128_PAD_1, -1 }, { RETROK_KP2, KEY_128_PAD_2, -1 }, { RETROK_KP3, KEY_128_PAD_3, -1 },
+	{ RETROK_KP4, KEY_128_PAD_4, -1 }, { RETROK_KP5, KEY_128_PAD_5, -1 }, { RETROK_KP6, KEY_128_PAD_6, -1 }, { RETROK_KP7, KEY_128_PAD_7, -1 },
+	{ RETROK_KP8, KEY_128_PAD_8, -1 }, { RETROK_KP9, KEY_128_PAD_9, -1 }, { RETROK_KP_PERIOD, KEY_128_PAD_PERIOD, -1 },
+	{ RETROK_KP_PLUS, KEY_128_PAD_PLUS, -1 }, { RETROK_KP_MINUS, KEY_128_PAD_MINUS, -1 }, { RETROK_LALT, KEY_128_ALT, -1 },
+	{ RETROK_CAPSLOCK, KEY_128_CAPS, -1 }, { RETROK_F9, KEY_128_ESCAPE, -1 }, { RETROK_F10, KEY_128_TAB, -1 }, { RETROK_F11, KEY_128_HELP, -1 },
+	{ RETROK_F12, KEY_128_LINE_FEED, -1 }, { RETROK_SCROLLOCK, KEY_128_NO_SCROLL, -1 }, { RETROK_UNKNOWN, -1, -1 },
 };
 
 static int leftStick(unsigned port, unsigned axis) {
@@ -503,7 +532,7 @@ static void readInput(void) {
 			press(buttonKeys[i]);
 		}
 	}
-	for (int key = 0; key < C64_KEYS_ALL; key++) {
+	for (int key = 0; key < (machine == &machineC128 ? KEYS_MOST : C64_KEYS_ALL); key++) {
 		machine->press((enum C64Key) key, keysDown[key]);
 	}
 	unsigned const at = firstPort < 0 || machine->padCount < 2 ? machine->stickPort() : (unsigned) firstPort;
@@ -615,6 +644,9 @@ void retro_run(void) {
 		}
 		disksFrame(machine->drive->s.motor);
 	}
+	if (machine == &machineC128 && setShown()) {
+		setGeometry();  // (a program has gone to its other screen)
+	}
 	if (hidden) {
 		video_cb(NULL, showWidth, showHeight, showWidth * sizeof(uint16_t));
 		return;
@@ -623,9 +655,10 @@ void retro_run(void) {
 	machine->picture(&p);
 	for (unsigned y = 0; y < showHeight; y++) {
 		const uint8_t* const in = p.dots + (y + showY) * p.pitch + showX;
+		const uint16_t* const these = colors + p.colors;
 		uint16_t* const out = video + y * showWidth;
 		for (unsigned x = 0; x < showWidth; x++) {
-			out[x] = colors[in[x]];
+			out[x] = these[in[x]];
 		}
 	}
 	oskDraw(video, showWidth, showWidth, showHeight);
@@ -1028,9 +1061,11 @@ bool retro_unserialize(const void* data, size_t size) {
 		(onDisk && !disksLoad(in + stateDrive() + sizeof(struct DriveState), disksStateSize()))) {
 		return false;
 	}
-	uint8_t const model = c64.m.sid.model, muted = c64.m.sid.muted;
+	uint8_t const model = machine->sid ? machine->sid->model : 0, muted = machine->sid ? machine->sid->muted : 0;
 	memcpy(machine->state, in + STATE_HEAD, length);
-	c64.m.sid.model = model, c64.m.sid.muted = muted;  // (the options' own)
+	if (machine->sid) {
+		machine->sid->model = model, machine->sid->muted = muted;  // (the options' own)
+	}
 	if (onDisk) {
 		memcpy(&machine->drive->s, in + stateDrive(), sizeof(struct DriveState));
 	}

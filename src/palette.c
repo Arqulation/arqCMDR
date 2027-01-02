@@ -40,3 +40,11 @@ void paletteVic(uint32_t out[16]) {
 		}
 	}
 }
+
+void paletteVdc(uint32_t out[16]) {
+	for (uint32_t i = 0; i < 16; i++) {
+		// (Dark yellow is brown, as Commodore's monitors for it have it)
+		uint32_t const light = i & 1 ? 0x55 : 0, green = i == 12 ? 0x55 : i & 4 ? 0xAA : 0;
+		out[i] = ((i & 8 ? 0xAA : 0) + light) << 16 | (green + light) << 8 | ((i & 2 ? 0xAA : 0) + light);
+	}
+}
