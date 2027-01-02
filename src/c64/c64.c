@@ -412,7 +412,7 @@ static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t
 static __attribute__((noinline)) void writePort(struct C64* o, unsigned a, uint8_t v);
 static __attribute__((noinline)) uint8_t readPort(struct C64* o, unsigned a);
 static inline void c6510Sample(struct M6502* c);
-#include "board.inc"
+#include "../c128/board.inc"
 #define COLORS(o) ((o)->colorCpu)
 #else
 #define COLORS(o) ((o)->m.color)
@@ -672,7 +672,7 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 #include "m6502.inc"
 
 #if C64_IS_128
-#include "second.inc"
+#include "../c128/second.inc"
 #else
 #define step(o) c6510Step(o, &(o)->m.cpu)
 #endif
