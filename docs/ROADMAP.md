@@ -51,7 +51,7 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [x] The C128's own mode, its C64 mode and CP/M, with the Z80, the MMU, both screens and 2 MHz
 - [x] The 1571 and the 1581, reading and writing
 - [x] The C128's tapes and programs, and its disks started by themselves
-- [ ] The C128's cartridges, as files to open
+- [x] The C128's cartridges, as files to open
 - [ ] The 8563 where a program changes it in the middle of the picture
 - [ ] Memory expansions
 - [ ] The TED, for the Plus/4 and C16

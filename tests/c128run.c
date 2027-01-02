@@ -15,6 +15,7 @@
 #include "../src/c128/c128.h"
 #include "../src/palette.h"
 #include "crc32.h"
+#include "rom.h"
 #include "t64.h"
 
 #include <ctype.h>
@@ -123,10 +124,11 @@ int main(int argc, char** argv) {
 				o.program = t64Program(data, size, &o.programSize);
 			} else if (strstr(a, ".tap")) {
 				o.tape = arqTapeOpen(data, size);
-			} else if (strstr(a, ".bin")) {
-				static uint8_t rom[0x8000];  // a cartridge for the C128's own mode, seen again and again where it's smaller
-				for (unsigned n = 0; n < sizeof rom; n++) {
-					rom[n] = data[n % size];
+			} else if (strstr(a, ".bin") || strstr(a, ".crt")) {
+				static uint8_t rom[C128_ROM_SIZE];
+				if (!c128RomOpen(data, size, rom)) {
+					printf("no cartridge: %s\n", a);
+					return 2;
 				}
 				o.roms.external = rom;
 			} else {

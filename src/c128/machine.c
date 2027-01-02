@@ -7,6 +7,7 @@
 #include "c128.h"
 #include "machine.h"
 #include "palette.h"
+#include "rom.h"
 #include "t64.h"
 
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 
 static struct C128 c128;
 static uint8_t* unpacked;  // a .t64's program
+static uint8_t cartridge[C128_ROM_SIZE];
 bool c128Wide;
 
 enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, DOS_1541, DOS_1581, ROMS };
@@ -53,6 +55,9 @@ static bool itsProgram(const uint8_t* data, size_t size) {
 
 static unsigned claims(const struct MachineGame* g) {
 	const struct MachinePart* const p = &g->parts[0];
+	if (ends(p->name, "crt") || ends(p->name, "bin")) {
+		return c128RomIs(p->data, p->size) ? 3 : 0;  // (here too)
+	}
 	if (ends(p->name, "t64")) {
 		size_t size = 0;
 		uint8_t* const first = t64Program(p->data, p->size, &size);
@@ -95,8 +100,14 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 			c128.program = p->data, c128.programSize = p->size;
 		} else if (ends(p->name, "t64") && (unpacked = t64Program(p->data, p->size, &c128.programSize))) {
 			c128.program = unpacked;
+		} else if ((ends(p->name, "crt") || ends(p->name, "bin")) && c128RomIs(p->data, p->size)) {
+			if (!c128RomOpen(p->data, p->size, cartridge)) {
+				*wrong = "this C128 cartridge is damaged, or of a kind that isn't known";
+				return false;
+			}
+			c128.roms.external = cartridge;
 		} else {
-			*wrong = "this isn't a program for the C128";
+			*wrong = "this isn't a program or a cartridge for the C128";
 			return false;
 		}
 	}
