@@ -823,8 +823,15 @@ static const struct Machine* choose(const struct MachineGame* g, const char* pat
 	return best ? best : &machineC64;
 }
 
+static void evenHalves(struct ArqTape* tape) {
+	if (machine->tape == ARQ_TAPE_C16) {
+		arqTapeEvenHalves(tape);
+	}
+}
+
 static void insertTape(struct ArqTape* tape) {
 	if (loaded) {
+		evenHalves(tape);
 		machine->insertTape(tape);
 	}
 }
@@ -978,6 +985,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	const char* wrong = "the game couldn't be read";
+	evenHalves(onTape ? tapesIn() : NULL);
 	if (!machine->open(&g, &wrong)) {
 		unload();
 		arqLoadError(environ_cb, logger, "arqCMDR", "%s", wrong);

@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
 			if (tape && !arqTapeToPulses(tape)) {
 				printf("nothing on the tape\n");
 			}
+			arqTapeEvenHalves(tape);
 		} else {
 			o.drive.disk = arqDiskOpenCommodore(data, size);
 		}
