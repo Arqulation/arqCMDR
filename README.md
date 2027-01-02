@@ -58,8 +58,8 @@ They run tapes, disks, programs, and cartridges of up to 32 KB: a `.crt`, or a p
 
 ## PET
 
-It runs programs, tapes and disks. "PET Model" (Core Options > System) is the PET 2001, the CBM 3032, 4032 or 8032. Auto takes the 8032, with its 80 columns, for a program
-made for it, the 4032 for one with BASIC 4's words, and the 3032 for all others. The 8032 has the 8096's memory too. The ROMs may have VICE's short names instead (`basic2`,
+It runs programs, tapes and disks. "PET Model" (Core Options > System) is the PET 2001, the CBM 3032, 4032 or 8032. Auto looks at the program, also at one on
+tape: the 8032, with its 80 columns, for one that uses them, the 4032 for one that needs BASIC 4, and the 3032 for all others. The 8032 has the 8096's memory too. The ROMs may have VICE's short names instead (`basic2`,
 `edit2g`, `kernal2` and so on).
 
 A game that looks for a joystick gets one. In the others the D-pad presses the number keys, which go round the 5 as a stick does, and A presses SPACE. A disk starts
