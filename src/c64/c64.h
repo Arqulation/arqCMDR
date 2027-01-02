@@ -108,7 +108,7 @@ struct C64Machine {
 	uint8_t edges[64], edgeCount;  // what the fast serial port has sent that the drive hasn't seen
 	uint8_t zPart;             // what's left over of the Z80's clock
 	uint8_t waits;             // the 8502 hasn't had the bus since the reset
-	uint8_t speed, half;       // D030: 1 for 2 MHz; and whether the CPU has had the first half of this cycle
+	uint8_t speed, half;       // D030: 1 for 2 MHz; and which half of a cycle the CPU is at (board.inc)
 	uint8_t moreLines;         // D02F: the lines K0 to K2
 	uint8_t moreKeys[3];
 	uint8_t caps, wide;        // the CAPS LOCK and 40/80 DISPLAY keys are down

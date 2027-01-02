@@ -7,11 +7,14 @@
 #include "c128.h"
 #include "machine.h"
 #include "palette.h"
+#include "t64.h"
 
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 static struct C128 c128;
+static uint8_t* unpacked;  // a .t64's program
 bool c128Wide;
 
 enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, DOS_1541, DOS_1581, ROMS };
@@ -43,16 +46,26 @@ static bool ends(const char* name, const char* ending) {
 }
 
 // A BASIC program of its own is at 1C01, or at 4001 once there's a bitmap
+static bool itsProgram(const uint8_t* data, size_t size) {
+	unsigned const at = size < 3 ? 0 : data[0] | data[1] << 8;
+	return at == 0x1C01 || at == 0x4001;
+}
+
 static unsigned claims(const struct MachineGame* g) {
 	const struct MachinePart* const p = &g->parts[0];
-	if (!ends(p->name, "prg") || p->size < 3) {
-		return 0;
+	if (ends(p->name, "t64")) {
+		size_t size = 0;
+		uint8_t* const first = t64Program(p->data, p->size, &size);
+		bool const its = first && itsProgram(first, size);
+		free(first);
+		return its ? 3 : 0;  // (the C64 says it's sure of any)
 	}
-	unsigned const at = p->data[0] | p->data[1] << 8;
-	return at == 0x1C01 || at == 0x4001 ? 2 : 0;
+	return ends(p->name, "prg") && itsProgram(p->data, p->size) ? 2 : 0;
 }
 
 static void closeGame(void) {
+	free(unpacked);
+	unpacked = NULL;
 	c128.tape = NULL, c128.program = NULL;
 	c128.drive.disk = NULL, c128.drive.rom = NULL, c128.drive.small.rom = NULL;
 	c128.roms = (struct C128Roms) { 0 };
@@ -78,11 +91,14 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 		c128.drive.disk = g->disk;
 	} else if (g->partCount) {
 		const struct MachinePart* const p = &g->parts[0];
-		if (!ends(p->name, "prg") || p->size < 3) {
+		if (ends(p->name, "prg") && p->size > 2) {
+			c128.program = p->data, c128.programSize = p->size;
+		} else if (ends(p->name, "t64") && (unpacked = t64Program(p->data, p->size, &c128.programSize))) {
+			c128.program = unpacked;
+		} else {
 			*wrong = "this isn't a program for the C128";
 			return false;
 		}
-		c128.program = p->data, c128.programSize = p->size;
 	}
 	c128.tape = g->tape;
 	return true;

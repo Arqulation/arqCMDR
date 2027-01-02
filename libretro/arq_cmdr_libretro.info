@@ -1,6 +1,6 @@
 display_name = "Commodore - C64/VIC-20 (arqCMDR)"
 authors = "Magnominus"
-supported_extensions = "crt|bin|a0|b0|20|40|60|70|80|prg|t64|tap|d64|g64|nib|d71|g71|d81|m3u"
+supported_extensions = "crt|bin|a0|b0|20|40|60|70|80|prg|t64|tap|d64|g64|nib|nbz|d71|g71|d81|m3u"
 corename = "arqCMDR"
 manufacturer = "Commodore"
 categories = "Emulator"

@@ -48,6 +48,11 @@ failures are listed here, and every game of its kind starts and answers the cont
 
 ## 4. C128, Plus/4 and C16, PET
 
-- [ ] The C128, with its Z80, MMU, 8563, 1571 and 1581: cartridges, tapes and CP/M to test
+- [x] The C128's own mode, its C64 mode and CP/M, with the Z80, the MMU, both screens and 2 MHz
+- [x] The 1571 and the 1581, reading and writing
+- [x] The C128's tapes and programs, and its disks started by themselves
+- [ ] The C128's cartridges, as files to open
+- [ ] The 8563 where a program changes it in the middle of the picture
+- [ ] Memory expansions
 - [ ] The TED, for the Plus/4 and C16
 - [ ] The PET

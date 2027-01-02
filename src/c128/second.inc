@@ -58,9 +58,11 @@ static uint8_t zPlain(struct C64* o, unsigned a) {
 
 static void zPlainWrite(struct C64* o, unsigned a, uint8_t v) {
 	if (zColors(o, a)) {
-		o->colorCpu[a & 0x3FF] = v & 15;  // (and the RAM there gets it as well)
+		// (The RAM there stays as it is: CP/M's table of the keys is in it. VICE's c128modez80-09 doesn't tell, as it writes what's there already)
+		o->colorCpu[a & 0x3FF] = v & 15;
+	} else {
+		zMemoryWrite(o, a, v);
 	}
-	zMemoryWrite(o, a, v);
 }
 
 static uint8_t zRead(unsigned a) {

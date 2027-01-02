@@ -338,7 +338,7 @@ static void readOptions(void) {
 #define CARTRIDGES "crt|bin|" CHIPS
 #define PROGRAMS "prg|t64"
 #define TAPES "tap"
-#define DISKS "d64|g64|nib|d71|g71|d81"
+#define DISKS "d64|g64|nib|nbz|d71|g71|d81"
 #define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|" DISKS "|m3u"
 
 void retro_set_environment(retro_environment_t cb) {

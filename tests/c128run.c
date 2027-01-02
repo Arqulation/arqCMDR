@@ -15,6 +15,7 @@
 #include "../src/c128/c128.h"
 #include "../src/palette.h"
 #include "crc32.h"
+#include "t64.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -118,6 +119,16 @@ int main(int argc, char** argv) {
 			}
 			if (strstr(a, ".prg")) {
 				o.program = data, o.programSize = size;
+			} else if (strstr(a, ".t64")) {
+				o.program = t64Program(data, size, &o.programSize);
+			} else if (strstr(a, ".tap")) {
+				o.tape = arqTapeOpen(data, size);
+			} else if (strstr(a, ".bin")) {
+				static uint8_t rom[0x8000];  // a cartridge for the C128's own mode, seen again and again where it's smaller
+				for (unsigned n = 0; n < sizeof rom; n++) {
+					rom[n] = data[n % size];
+				}
+				o.roms.external = rom;
 			} else {
 				o.drive.disk = arqDiskOpenCommodore(data, size);
 				o.drive.disk = o.drive.disk ? o.drive.disk : arqDiskOpenSectors(data, size > 819200 ? 819200 : size, 2, 10, 2);
@@ -179,7 +190,8 @@ int main(int argc, char** argv) {
 				}
 			}
 		}
-		if (type && frame >= 250 && !(frame % 20) && *type) {
+		if (type && frame >= 250 && !(frame % 20) && *type && (c128Ready(&o) || *type == '~')) {
+			type += *type == '~';  // (a ~ types on without waiting)
 			char part[11] = { 0 };
 			for (unsigned n = 0; n < 10 && *type; n++, type++) {
 				part[n] = (char) (*type == '/' ? '\r' : toupper((unsigned char) *type));

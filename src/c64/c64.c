@@ -315,6 +315,9 @@ static uint8_t cpuShows(const struct C64* o) {
 #endif
 #define VIC2_CPU(o) cpuShows(o)
 #define VIC2_ROW(o, row) ((o)->draw ? (o)->picture[row] : NULL)
+#if C64_IS_128
+#define VIC2_TEST(o) ((o)->m.speed & 2)
+#endif
 #include "vic2.inc"
 
 // --- The keyboard and the joysticks, which share the first CIA's ports
@@ -649,8 +652,9 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 		return read128(o, a);
 	}
 	o->at = a;
+	unsigned halves = 0;
 	if (m->speed & 1) {
-		tickFast(o, a >> 12 == 13 && o->io);
+		halves = tickFast(o, a >> 12 == 13 && o->io);
 	} else {
 		tick(o);
 	}
@@ -685,6 +689,9 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	} else {
 		v = a >> 12 == 13 && o->io ? readIo(o, a) : a >> 12 == 15 ? readLast(o, a) : m->vic.bus;
 	}
+#if C64_IS_128
+	fastShows(m, halves, v);
+#endif
 	return m->cpuBus = v;
 }
 
@@ -697,7 +704,7 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 	}
 	o->at = 0x10000u | v;
 	if (m->speed & 1) {
-		tickFast(o, a >> 12 == 13 && o->io);
+		fastShows(m, tickFast(o, a >> 12 == 13 && o->io), v);
 	} else {
 		tick(o);
 	}
@@ -954,7 +961,13 @@ static void startDisk(struct C64* o) {
 	struct C64Machine* const m = &o->m;
 #if C64_IS_128
 	if (!is64(o)) {
-		// A disk that starts by itself has done so before BASIC is ready. Else its first program is BASIC's, or a C64's, or one that's started where it loads
+		enum { RUNMOD = 0x7F };
+		if (m->started == FRESH && m->ram[RUNMOD] & 0x80) {
+			// A disk that starts by itself has done so, and now its program asks for something
+			m->started = DONE, m->again = 1;
+			return;
+		}
+		// Else its first program is BASIC's, or a C64's, or one that's started where it loads
 		uint8_t its[17] = { 0 };
 		unsigned size = 0;
 		unsigned const from = c128Starter(o->drive.disk, its, &size);
@@ -1036,6 +1049,12 @@ static void autostart(struct C64* o) {
 		startDisk(o);
 		return;
 	}
+#if C64_IS_128
+	if (!is64(o) && o->program && o->programSize > 2 && (o->program[0] | o->program[1] << 8) == 0x0801) {
+		c64Type(o, "GO64\rY\r");  // (it's for a C64: it goes in when that is ready)
+		return;
+	}
+#endif
 	o->m.started = DONE;
 	if (!o->program) {
 		c64Type(o, "LOAD\rRUN\r");  // (what Shift and RUN/STOP type)
@@ -1137,7 +1156,7 @@ void c64Loaded(struct C64* o) {
 	m->vdcAt = m->vdcAt > m->clock || m->clock - m->vdcAt > 0x10000 ? m->clock : m->vdcAt;
 	zBoard = o;
 	z80Loaded();
-	m->zPart &= 1, m->speed &= 3, m->half &= 1, m->moreLines &= 7, m->waits = m->waits != 0, m->caps = m->caps != 0, m->wide = m->wide != 0;
+	m->zPart &= 1, m->speed &= 3, m->half %= 3, m->moreLines &= 7, m->waits = m->waits != 0, m->caps = m->caps != 0, m->wide = m->wide != 0;
 #endif
 	vicLoaded(&m->vic, videos[o->video].vic);
 	sidLoaded(&m->sid);
