@@ -11,7 +11,7 @@ set(APP_VERSION 0.1)
 set(APP_BUILD_OPTION ARQ_CMDR_APP)
 set(APP_BUILD_TARGET arq_cmdr-app)
 # For the desktop: what it is, and the files it opens.
-set(APP_COMMENT "Commodore 64, VIC-20 and Commodore 128 emulator")
+set(APP_COMMENT "Commodore 64, VIC-20, Commodore 128, Plus/4 and C16 emulator")
 set(APP_MIME application/zip)
 # The computer's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 352 232)
@@ -20,10 +20,12 @@ set(APP_EXTENSIONS crt bin a0 b0 20 40 60 70 80 prg t64 tap d64 g64 nib nbz d71 
 set(APP_ARCHIVED crt bin a0 b0 20 40 60 70 80 prg t64 tap d64 g64 nib nbz d71 g71 d81)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).
-set(APP_SYSTEMS c64 vic20 c128)
+set(APP_SYSTEMS c64 vic20 c128 plus4 c16)
 set(APP_SYSTEM_c64 "Commodore 64" commodore64 "commodore 64" "commodore - commodore 64" "commodore - 64")
 set(APP_SYSTEM_vic20 "VIC-20" vic-20 vc20 "commodore vic-20" "commodore - vic-20")
 set(APP_SYSTEM_c128 "Commodore 128" commodore128 "commodore 128" "commodore - commodore 128" "commodore - 128")
+set(APP_SYSTEM_plus4 "Plus/4" plus-4 "commodore plus-4" "commodore - plus-4" "commodore plus4")
+set(APP_SYSTEM_c16 "C16" c116 "commodore 16" "commodore - 16" "commodore - commodore 16")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. The rest of the keyboard is the C64's own.
 # APP_BUTTON_NAMES names them in the menus, and APP_BUTTON_ORDER lists them by libretro's numbers.

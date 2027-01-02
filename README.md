@@ -1,15 +1,15 @@
 # arqCMDR
 
 An emulator of Commodore's 8-bit computers, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. It has the Commodore 64, the VIC-20 and the Commodore 128, with cartridges, tapes, disks and programs (`docs/ROADMAP.md` has what's
-still to come: the other computers).
+app. It has the Commodore 64, the VIC-20, the Commodore 128, the Plus/4 and the C16, with cartridges, tapes, disks and programs
+(`docs/ROADMAP.md` has what's still to come).
 
 It picks the computer by the game: by its file, by what a tape says it was made for, or by the name of its folder (`c64`,
-`vic20` or `c128`), which a disk needs unless it has two sides: those are the C128's. "Computer" (Core Options > System) says which one instead.
+`vic20`, `c128`, `plus4` or `c16`), which a disk needs unless it has two sides: those are the C128's. "Computer" (Core Options > System) says which one instead.
 
 ## System ROMs
 
-These go in the system folder, or in `vice/C64`, `vice/VIC20`, `vice/C128` and `vice/DRIVES` in it (or `data` for `vice`). They're known by their contents,
+These go in the system folder, or in `vice/C64`, `vice/VIC20`, `vice/C128`, `vice/PLUS4` and `vice/DRIVES` in it (or `data` for `vice`). They're known by their contents,
 and none is built in. Only cartridges made for the Max Machine run without them.
 
 | File | What it is |
@@ -28,6 +28,10 @@ and none is built in. Only cartridges made for the Max Machine run without them.
 | `characters.390059-01.bin` | The C128's characters, 8 KB |
 | `dos1571-310654-05.bin` | The 1571 disk drive's DOS, 32 KB, for the C128's disks. Without it the C128 uses the 1541's, which reads one side |
 | `dos1581-318045-02.bin` | The 1581 disk drive's DOS, 32 KB: `.d81` disks need it |
+| `basic-318006-01.bin` | The Plus/4's and the C16's BASIC, 16 KB |
+| `kernal-318004-05.bin` | Their KERNAL, 16 KB |
+| `kernal-318005-05.bin` | The American Plus/4's KERNAL, 16 KB: without it the other is used for both |
+| `3plus1-317053-01.bin`, `3plus1-317054-01.bin` | The Plus/4's own programs, two files of 16 KB. Games don't need them |
 
 ## VIC-20 cartridges
 
@@ -38,6 +42,11 @@ RAM; on Auto a program gets what it needs by where it loads.
 ## C128 cartridges
 
 A cartridge for the C128's own mode is a `.crt`, or a plain ROM file (`.bin`) of up to 32 KB. Ones that switch between banks don't work yet.
+
+## Plus/4 and C16
+
+They run tapes, disks and programs, and no cartridges yet. A program that RUN doesn't start is started at the address in its name, as `[SYS5389]` or
+`[G3000]`. In the folder `c16` a game gets 64 KB, which many of them want. The few that need the C16's own 16 KB run with "Computer" on "C16 with 16 KB".
 
 ## Controls
 
