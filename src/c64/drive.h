@@ -87,6 +87,9 @@ struct DriveIdle {
 struct Drive {
 	struct DriveState s;
 	struct DriveIdle idle;
+#if DRIVE_IS_1571
+	uint64_t ciaDue;           // when the CIA may ask for an interrupt next, in its cycles
+#endif
 	const uint8_t* rom;        // DRIVE_ROM_SIZE bytes, or DRIVE_1571_ROM_SIZE; NULL when there's no drive
 	struct ArqDisk* disk;      // the caller's, NULL for none
 	bool locked;               // the disk's notch is covered
