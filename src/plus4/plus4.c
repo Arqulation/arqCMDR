@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "plus4.h"
+#include "basic.h"
 #include "../c128/rom.h"
 #include "start.h"
 
@@ -300,25 +301,29 @@ static bool program(struct Plus4* o) {
 	if (size < 3) {
 		return false;
 	}
-	unsigned const at = o->program[0] | o->program[1] << 8, end = (unsigned) (at + size - 2);
-	if (end > IO) {
+	unsigned const at = o->program[0] | o->program[1] << 8, last = (unsigned) (at + size - 2);
+	if (last > IO) {
 		return false;
 	}
-	for (unsigned a = at; a < end; a++) {
+	for (unsigned a = at; a < last; a++) {
 		o->m.ram[a & o->mask] = o->program[2 + a - at];
 	}
 	// (Some copies have lost the link from their first line to the next, and BASIC takes them for empty. It's put back where that line is a SYS)
 	enum { SYS = 0x9E, LINK = BASIC, TOKEN = BASIC + 4, LONGEST = 80 };
 	uint8_t* const ram = o->m.ram;
-	if (at == BASIC && size > LONGEST && !ram[LINK] && !ram[LINK + 1] && ram[TOKEN] == SYS) {
+	bool const basic = at == BASIC || (at == BASIC - 1 && !ram[at]);  // (some were saved with the 0 before it)
+	if (basic && size > LONGEST && !ram[LINK] && !ram[LINK + 1] && ram[TOKEN] == SYS) {
 		unsigned a = TOKEN;
 		while (ram[a] && a < TOKEN + LONGEST) {
 			a++;
 		}
 		ram[LINK] = (uint8_t) (a + 1), ram[LINK + 1] = (uint8_t) ((a + 1) >> 8);
 	}
+	// (A byte or two more than the program are a slip of the copy's. They'd make BASIC lose its variables when it moves the program for a bitmap)
+	enum { SLIP = 2 };
+	unsigned const lines = basic ? basicLinks(ram, BASIC, last) : last, end = last - lines <= SLIP ? lines : last;
 	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0x9D };
-	for (unsigned n = 0; at == BASIC && n < sizeof(ends); n++) {
+	for (unsigned n = 0; basic && n < sizeof(ends); n++) {
 		o->m.ram[ends[n]] = (uint8_t) end;
 		o->m.ram[ends[n] + 1] = (uint8_t) (end >> 8);
 	}

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "basic.h"
 #include "c64.h"
 #include "start.h"
 
@@ -899,29 +900,23 @@ static bool program(struct C64* o) {
 	if (at + size > 0x10000) {
 		return false;
 	}
+	unsigned starts = 0x2B;  // where BASIC keeps where its program is
 #if C64_IS_128
-	// (One made while there was a bitmap. As LOAD does it goes where BASIC's programs are now, and its lines say anew where the next is)
-	enum { WITH_BITMAP = 0x4001, TEXT = 0x2D };
+	// (One made while there was a bitmap. As LOAD does it goes where BASIC's programs are now)
+	enum { WITH_BITMAP = 0x4001, STARTS_128 = 0x2D };
+	starts = is64(o) ? starts : STARTS_128;
 	if (!is64(o) && at == WITH_BITMAP) {
-		uint8_t* const ram = o->m.ram;
-		at = ram[TEXT] | ram[TEXT + 1] << 8;
+		at = o->m.ram[starts] | o->m.ram[starts + 1] << 8;
 		if (at + size > 0xFF00) {
 			return false;
 		}
-		memcpy(ram + at, data + 2, size);
-		for (unsigned line = at; line + 4 < at + size && (ram[line] || ram[line + 1]);) {
-			unsigned next = line + 4;
-			while (next < at + size && ram[next]) {
-				next++;
-			}
-			next++;
-			ram[line] = (uint8_t) next, ram[line + 1] = (uint8_t) (next >> 8);
-			line = next;
-		}
-	} else
+	}
 #endif
 	memcpy(o->m.ram + at, data + 2, size);
 	unsigned const end = (unsigned) (at + size);
+	if (at == (o->m.ram[starts] | (unsigned) o->m.ram[starts + 1] << 8)) {
+		basicLinks(o->m.ram, at, end);
+	}
 #if C64_IS_128
 	if (!is64(o)) {
 		enum { TEXT_TOP = 0x1210 };  // where the BASIC program ends; its variables are in the other bank

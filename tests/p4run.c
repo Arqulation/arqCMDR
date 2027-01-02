@@ -21,8 +21,8 @@ static uint8_t* load(const char* path, size_t* size) {
 	if (!f) {
 		return NULL;
 	}
-	uint8_t* const data = malloc(1 << 22);
-	*size = fread(data, 1, 1 << 22, f);
+	uint8_t* const data = malloc(1 << 27);
+	*size = fread(data, 1, 1 << 27, f);
 	fclose(f);
 	return data;
 }
@@ -96,8 +96,11 @@ int main(int argc, char** argv) {
 				printf("not a cartridge\n");
 				return 2;
 			}
-		} else if (!strcmp(dot, ".tap")) {
+		} else if (!strcmp(dot, ".tap") || !strcmp(dot, ".wav")) {
 			tape = arqTapeOpen(data, size);
+			if (tape && !arqTapeToPulses(tape)) {
+				printf("nothing on the tape\n");
+			}
 		} else {
 			o.drive.disk = arqDiskOpenCommodore(data, size);
 		}

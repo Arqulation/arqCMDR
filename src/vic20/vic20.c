@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vic20.h"
+#include "basic.h"
 #include "crc32.h"
 #include "start.h"
 
@@ -428,6 +429,10 @@ static bool program(struct Vic20* o) {
 		if (kb) {
 			kb[a & 0x3FF] = o->program[2 + a - at];
 		}
+	}
+	enum { STARTS = 0x2B, LAST = 0x8000 };  // where BASIC keeps where its program is
+	if (at == (o->m.ram[STARTS] | (unsigned) o->m.ram[STARTS + 1] << 8) && end <= LAST) {
+		basicLinks(o->m.ram, at, end);
 	}
 	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0xAE };
 	for (unsigned n = 0; n < sizeof(ends); n++) {

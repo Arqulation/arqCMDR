@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pet.h"
+#include "basic.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -411,21 +412,6 @@ static void typeNext(struct Pet* o) {
 	}
 }
 
-// As LOAD does: each line's link is made again, since some programs were saved on a computer that has BASIC elsewhere
-static void relink(uint8_t* ram, unsigned at, unsigned end) {
-	while (at + 4 < end && ram[at + 1]) {
-		unsigned next = at + 4;
-		while (next < end && ram[next]) {
-			next++;
-		}
-		if (++next > end) {
-			return;
-		}
-		ram[at] = (uint8_t) next, ram[at + 1] = (uint8_t) (next >> 8);
-		at = next;
-	}
-}
-
 static bool program(struct Pet* o) {
 	enum { BASIC = 0x401 };
 	size_t const size = o->programSize;
@@ -439,7 +425,7 @@ static bool program(struct Pet* o) {
 		o->m.ram[placesOf(o)->ends + n * 2 + 1] = (uint8_t) (end >> 8);
 	}
 	if (at <= BASIC && end > BASIC) {  // (some were saved with the 0 before it)
-		relink(o->m.ram, BASIC, end);
+		basicLinks(o->m.ram, BASIC, end);
 	}
 	if (o->m.model != PET_2001) {
 		o->m.ram[0xC9] = (uint8_t) end, o->m.ram[0xCA] = (uint8_t) (end >> 8);  // (a packed one looks where LOAD has come to)
