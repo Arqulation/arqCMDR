@@ -39,6 +39,7 @@ struct MachineGame {
 	unsigned partCount;
 	struct ArqDisk* disk;
 	const struct ArqTape* tape;
+	bool chosen;                 // the player has chosen the machine, and not its folder or the game
 };
 
 // The picture: bytes of 0 to 255 that number its colors, pitch to a row, and how much of each side of it is border

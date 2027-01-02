@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
 			o.drive.disk = arqDiskOpenCommodore(data, size);
 		}
 	}
+	o.startsAt = argc > 2 ? plus4StartIn(argv[2]) : 0;
 	o.roms.low[0] = rom(argv[1], "basic", PLUS4_ROM_SIZE);
 	o.roms.high[0] = rom(argv[1], o.ntsc ? "kernal.005" : "kernal", PLUS4_ROM_SIZE);
 	if (!o.small) {

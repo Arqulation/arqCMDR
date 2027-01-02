@@ -4,6 +4,8 @@
 #include "plus4.h"
 #include "start.h"
 
+#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 // The 7501's port: the serial bus's outputs pull its lines low with a 1
@@ -273,15 +275,21 @@ bool plus4Ready(const struct Plus4* o) {
 	// (It waits for a line with the hardware's cursor on)
 	const struct Plus4Machine* const m = &o->m;
 	enum { WAIT = 0xD800, WAIT_END = 0xDA00 };
-	return !m->ram[KEYS_WAITING] && m->ted.rom && m->cpu.pc >= WAIT && m->cpu.pc < WAIT_END && (m->ted.reg[12] & 3) != 3;
+	return !m->typed[m->typedTo] && !m->ram[KEYS_WAITING] && m->ted.rom && m->cpu.pc >= WAIT && m->cpu.pc < WAIT_END && (m->ted.reg[12] & 3) != 3;
 }
 
+// One key at a time, as from a person: a few programs start themselves with what the last one leaves where the KERNAL keeps them
 void plus4Type(struct Plus4* o, const char* text) {
-	unsigned n = 0;
-	for (; text[n] && n < 10; n++) {
-		o->m.ram[KEYS_AT + n] = (uint8_t) text[n];
+	struct Plus4Machine* const m = &o->m;
+	snprintf(m->typed, sizeof(m->typed), "%s", text);
+	m->typedTo = 0;
+}
+
+static void typeNext(struct Plus4Machine* m) {
+	if (m->typed[m->typedTo] && !m->ram[KEYS_WAITING]) {
+		m->ram[KEYS_AT] = (uint8_t) m->typed[m->typedTo++];
+		m->ram[KEYS_WAITING] = 1;
 	}
-	o->m.ram[KEYS_WAITING] = (uint8_t) n;
 }
 
 // Puts the program (its address first) in memory as LOAD would; one from another place BASIC starts at is moved to this one's
@@ -316,6 +324,21 @@ static bool program(struct Plus4* o) {
 	return true;
 }
 
+unsigned plus4StartIn(const char* name) {
+	for (const char* at = name ? strchr(name, '[') : NULL; at; at = strchr(at + 1, '[')) {
+		bool const sys = !strncmp(at, "[SYS", 4);
+		if (!sys && strncmp(at, "[G", 2)) {
+			continue;
+		}
+		char* end;
+		unsigned long const a = strtoul(at + (sys ? 4 : 2), &end, sys ? 10 : 16);
+		if (*end == ']' && a && a < IO) {
+			return (unsigned) a;
+		}
+	}
+	return 0;
+}
+
 enum { FRESH, LOADED, STARTED };  // how far starting the game is
 
 static void autostart(struct Plus4* o) {
@@ -335,7 +358,9 @@ static void autostart(struct Plus4* o) {
 	}
 	if (o->program) {
 		if (program(o)) {
-			plus4Type(o, "RUN\r");
+			char sys[16];
+			snprintf(sys, sizeof(sys), "SYS%u\r", o->startsAt & 0xFFFF);
+			plus4Type(o, o->startsAt ? sys : "RUN\r");
 		}
 		m->started = STARTED;
 	} else if (disk) {
@@ -368,7 +393,7 @@ void plus4Frame(struct Plus4* o) {
 	// What's typed for the player comes when the KERNAL has just looked at the keyboard (from line 204 on), as a real key does: some programs
 	// have only the time from there to the next interrupt
 	enum { TYPES = 222 };
-	bool types = o->autostart && m->started < STARTED;
+	bool types = (o->autostart && m->started < STARTED) || m->typed[m->typedTo];
 	while (!m->ted.frame && m->clock < latest) {
 #ifdef PLUS4_TRACE
 		PLUS4_TRACE(o);
@@ -376,7 +401,10 @@ void plus4Frame(struct Plus4* o) {
 		c7501Step(o, &m->cpu);
 		if (__builtin_expect(types, 0) && m->ted.line == TYPES) {
 			types = false;
-			autostart(o);
+			if (o->autostart) {
+				autostart(o);
+			}
+			typeNext(m);
 		}
 	}
 	m->ted.frame = 0;
@@ -423,6 +451,8 @@ void plus4Play(struct Plus4* o, bool down) { deckPlay(&o->deck, &o->m.deck, o->m
 void plus4Disk(struct Plus4* o, struct ArqDisk* disk) { driveDisk(&o->drive, disk); }
 
 void plus4Loaded(struct Plus4* o) {
+	o->m.typed[sizeof(o->m.typed) - 1] = 0;
+	o->m.typedTo = o->m.typedTo < sizeof(o->m.typed) ? o->m.typedTo : 0;
 	struct Plus4Machine* const m = &o->m;
 	c7501Loaded(&m->cpu);
 	chipLoaded(&m->ted);

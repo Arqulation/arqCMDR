@@ -33,6 +33,8 @@ struct Plus4Machine {
 	uint8_t keys[8];           // a byte for each of FD30's lines: the keys on it
 	uint8_t pads[2];
 	uint8_t started, asks, turned;
+	char typed[16];            // what's typed for the player, and how much of it has been
+	uint8_t typedTo;
 	uint8_t stick;             // how much more the program has read joystick 2 than 1
 	uint8_t ram[0x10000];
 };
@@ -47,6 +49,7 @@ struct Plus4 {
 	bool autostart;
 	const uint8_t* program;    // a .prg's bytes, the caller's
 	size_t programSize;
+	unsigned startsAt;         // the address it's started at with SYS; 0 for RUN
 	uint8_t picture[TED_ROWS_MOST][TED_DOTS];
 	bool draw;
 	int16_t sound[C64_SOUND_MOST];
@@ -69,6 +72,8 @@ void plus4Key(struct Plus4* o, enum C64Key key, bool held);
 enum Plus4Extra { PLUS4_ESCAPE, PLUS4_UP, PLUS4_DOWN, PLUS4_LEFT, PLUS4_RIGHT, PLUS4_HELP };
 void plus4Extra(struct Plus4* o, enum Plus4Extra key, bool held);
 void plus4Pads(struct Plus4* o, uint8_t first, uint8_t second);
+// The address a program's file name says it starts at, as in [SYS4109] or [G3000] (in hexadecimal), or 0
+unsigned plus4StartIn(const char* name);
 // The port of the joystick the program uses, from 0: the first, until it's seen to read the second more
 unsigned plus4StickPort(const struct Plus4* o);
 void plus4Tape(struct Plus4* o, const struct ArqTape* tape);

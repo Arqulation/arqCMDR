@@ -67,14 +67,14 @@ static void closeGame(void) {
 	kernals[0] = kernals[1] = NULL;
 }
 
-static bool openEither(const struct MachineGame* g, const char** wrong, bool small) {
+static bool openEither(const struct MachineGame* g, const char** wrong, bool small, bool programs) {
 	bool const ntsc = plus4.ntsc;
 	plus4Init(&plus4);
 	plus4.ntsc = ntsc, plus4.small = small;
 	kernals[0] = g->roms[KERNAL] ? g->roms[KERNAL] : g->roms[KERNAL_NTSC];
 	kernals[1] = g->roms[KERNAL_NTSC] ? g->roms[KERNAL_NTSC] : g->roms[KERNAL];
 	plus4.roms.low[0] = g->roms[BASIC], plus4.roms.high[0] = kernals[ntsc];
-	if (!small) {
+	if (programs) {
 		plus4.roms.low[1] = g->roms[PROGRAMS_LOW], plus4.roms.high[1] = g->roms[PROGRAMS_HIGH];
 	}
 	if (g->disk) {
@@ -82,6 +82,8 @@ static bool openEither(const struct MachineGame* g, const char** wrong, bool sma
 		plus4.drive.disk = g->disk;
 	} else if (g->partCount) {
 		const struct MachinePart* const p = &g->parts[0];
+		unsigned const at = plus4StartIn(p->name);
+		plus4.startsAt = at ? at : plus4StartIn(g->name);
 		if (ends(p->name, "prg") && p->size > 2) {
 			plus4.program = p->data, plus4.programSize = p->size;
 		} else if (ends(p->name, "t64") && (unpacked = t64Program(p->data, p->size, &plus4.programSize))) {
@@ -95,8 +97,9 @@ static bool openEither(const struct MachineGame* g, const char** wrong, bool sma
 	return true;
 }
 
-static bool openPlus4(const struct MachineGame* g, const char** wrong) { return openEither(g, wrong, false); }
-static bool openC16(const struct MachineGame* g, const char** wrong) { return openEither(g, wrong, true); }
+static bool openPlus4(const struct MachineGame* g, const char** wrong) { return openEither(g, wrong, false, true); }
+// (Many of its games want the 64 KB that owners put in, and hardly one minds them: those it came with are for who asks for them)
+static bool openC16(const struct MachineGame* g, const char** wrong) { return openEither(g, wrong, g->chosen, false); }
 static bool runs(void) { return plus4Runs(&plus4); }
 
 static void setVideo(enum C64Video video) {

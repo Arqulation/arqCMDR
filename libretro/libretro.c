@@ -76,7 +76,7 @@ static const struct KeysName keyNames[] = {
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_cmdr_machine", "Computer", NULL,
 		"Auto: the one the game is for, by its file or the name of its folder. Applies to the next game that's loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "c64", "C64" }, { "vic20", "VIC-20" }, { "c128", "C128" }, { "plus4", "Plus/4" }, { "c16", "C16" }, { NULL, NULL } }, "auto" },
+		NULL, "system", { { "auto", "Auto" }, { "c64", "C64" }, { "vic20", "VIC-20" }, { "c128", "C128" }, { "plus4", "Plus/4" }, { "c16", "C16 with 16 KB" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_vic20_memory", "VIC-20 Memory", NULL,
 		"RAM beyond the VIC-20's own 5 KB. Auto: what a program needs, by where it loads, and none for a cartridge, a tape or a disk. "
 		"Applies to the next game that's loaded.",
@@ -945,6 +945,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	g.name = gamePath;
 	machine = choose(&g, game->path ? game->path : "");
+	const char* const wanted = optionValue(environ_cb, "arq_cmdr_machine");
+	g.chosen = wanted && !strcmp(wanted, machine->key);
 	uint32_t palette[256] = { 0 };
 	machine->palette(palette);
 	for (int i = 0; i < 256; i++) {
