@@ -683,12 +683,14 @@ static uint8_t* loadRom(const struct MachineRom* r) {
 	for (char* c = upper; *c; c++) {
 		*c = (char) (*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
 	}
-	snprintf(folders[2], sizeof(folders[2]), "vice/%s/", upper);
+	// (VICE has the C16's with the Plus/4's)
+	const char* const theirs = machine == &machineC16 ? "PLUS4" : upper;
+	snprintf(folders[2], sizeof(folders[2]), "vice/%s/", theirs);
 	snprintf(folders[3], sizeof(folders[3]), "%s/", machine->key);
 	snprintf(folders[4], sizeof(folders[4]), "%s/", upper);
 	snprintf(folders[5], sizeof(folders[5]), "vice/DRIVES/");
 	// (VICE's own folder of them)
-	snprintf(folders[6], sizeof(folders[6]), "data/%s/", upper);
+	snprintf(folders[6], sizeof(folders[6]), "data/%s/", theirs);
 	snprintf(folders[7], sizeof(folders[7]), "data/DRIVES/");
 	for (size_t f = 0; f < sizeof(folders) / sizeof(*folders); f++) {
 		for (int i = 0; r->files[i].name; i++) {
