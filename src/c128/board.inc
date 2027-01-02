@@ -88,7 +88,7 @@ static bool readMore(struct C64* o, unsigned a, uint8_t* v) {
 		return false;
 	case 5: *v = is64(o) ? 0xFF : mmuRead(&m->mmu, a, mmuLines(m)); return true;
 	case 6: vdcSync(o), *v = vdcRead(&m->vdc, a); return true;
-	case 7: *v = 0xFF; return true;
+	case 7: *v = m->vic.bus; return true;
 	default: return false;
 	}
 }

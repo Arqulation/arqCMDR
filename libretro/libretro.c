@@ -310,7 +310,6 @@ static void readOptions(void) {
 			machine->sid->muted |= (uint8_t) (optionIs(environ_cb, voices[i], "disabled") ? 1 << i : 0);
 		}
 	}
-	c128Wide = optionIs(environ_cb, "arq_cmdr_c128_screen", "80");
 	fastTape = !optionIs(environ_cb, "arq_cmdr_tape_loading", "real");
 	firstPort = optionIs(environ_cb, "arq_cmdr_port", "1") ? 0 : optionIs(environ_cb, "arq_cmdr_port", "2") ? 1 : -1;
 	plugged = optionIs(environ_cb, "arq_cmdr_controller", "joystick") ? PLUG_JOYSTICK : optionIs(environ_cb, "arq_cmdr_controller", "paddles") ? PLUG_PADDLES :
@@ -727,6 +726,7 @@ static void setVideo(void) {
 	video = loaderHertz ? loaderHertz == 60 ? C64_NTSC : C64_PAL : video;
 	video = region && !strcmp(region, "pal") ? C64_PAL : region && !strcmp(region, "ntsc") ? C64_NTSC : region && !strcmp(region, "ntsc_old") ? C64_NTSC_OLD : video;
 	machine->setVideo(video);
+	c128Wide = optionIs(environ_cb, "arq_cmdr_c128_screen", "80");
 	machine->setAutostart(!optionIs(environ_cb, "arq_cmdr_autostart", "disabled"));
 }
 

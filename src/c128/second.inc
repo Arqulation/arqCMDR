@@ -51,13 +51,25 @@ static void zMemoryWrite(struct C64* o, unsigned a, uint8_t v) {
 	}
 }
 
+// But for its ROM
+static uint8_t zPlain(struct C64* o, unsigned a) {
+	return zColors(o, a) ? (uint8_t) (o->colorCpu[a & 0x3FF] | (o->m.vic.bus & 0xF0)) : zMemory(o, a);
+}
+
+static void zPlainWrite(struct C64* o, unsigned a, uint8_t v) {
+	if (zColors(o, a)) {
+		o->colorCpu[a & 0x3FF] = v & 15;  // (and the RAM there gets it as well)
+	}
+	zMemoryWrite(o, a, v);
+}
+
 static uint8_t zRead(unsigned a) {
 	struct C64* const o = zBoard;
 	o->at = a;
 	if (!is64(o) && zRom(o, a)) {
 		return o->roms.kernal128[0x1000 + a];
 	}
-	return zColors(o, a) ? (uint8_t) (o->colorCpu[a & 0x3FF] | (o->m.vic.bus & 0xF0)) : zMemory(o, a);
+	return zPlain(o, a);
 }
 
 static void zWrite(unsigned a, uint8_t v) {
@@ -65,12 +77,9 @@ static void zWrite(unsigned a, uint8_t v) {
 	o->at = 0x10000u | v;
 	if (!is64(o) && zRom(o, a)) {
 		o->m.ram[0xD000 + a] = v;  // (the MMU has moved the address, and there's no ROM to write to)
-		return;
+	} else {
+		zPlainWrite(o, a, v);
 	}
-	if (zColors(o, a)) {
-		o->colorCpu[a & 0x3FF] = v & 15;  // (and the RAM there gets it as well)
-	}
-	zMemoryWrite(o, a, v);
 }
 
 static uint8_t zIn(unsigned a) {
@@ -80,7 +89,7 @@ static uint8_t zIn(unsigned a) {
 		return zDark(o, a) ? o->m.vic.bus : readIo(o, a);
 	}
 	// (Its ROM isn't there for these, but the address is still moved)
-	return !is64(o) && zRom(o, a) ? o->m.ram[0xD000 + a] : zMemory(o, a);
+	return !is64(o) && zRom(o, a) ? o->m.ram[0xD000 + a] : zPlain(o, a);
 }
 
 static void zOut(unsigned a, uint8_t v) {
@@ -91,7 +100,7 @@ static void zOut(unsigned a, uint8_t v) {
 	} else if (!is64(o) && zRom(o, a)) {
 		o->m.ram[0xD000 + a] = v;
 	} else {
-		zMemoryWrite(o, a, v);
+		zPlainWrite(o, a, v);
 	}
 }
 

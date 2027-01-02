@@ -878,6 +878,18 @@ static bool basicProgram(const struct C64* o) {
 static void startDisk(struct C64* o) {
 	enum { FRESH, LOADED, DONE, TYPING, FOUND, PART = 10, LOAD_END = 0xAE };
 	struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	if (!is64(o)) {
+		// A disk that starts by itself has done so before BASIC is ready. Else its first program is BASIC's, or a C64's, or one that's started where it loads
+		unsigned const from = diskLoadsAt(o->drive.disk);
+		if (m->started == FRESH) {
+			c64Type(o, from == 0x0801 ? "GO64\rY\r" : !from || from == 0x1C01 || from == 0x4001 ? "RUN\"*\"\r" : "BOOT\"*\"\r");
+			m->started = from == 0x0801 ? FRESH : DONE;
+			m->again = m->started == DONE;
+		}
+		return;
+	}
+#endif
 	uint8_t name[16];
 	char line[36] = "NEW\rLOAD\"";  // (NEW, as LOAD left BASIC too little memory if the first went high up)
 	enum { NAME = 9 };
