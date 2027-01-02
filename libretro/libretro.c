@@ -338,7 +338,7 @@ static void readOptions(void) {
 #define CARTRIDGES "crt|bin|" CHIPS
 #define PROGRAMS "prg|t64"
 #define TAPES "tap"
-#define DISKS "d64|g64|nib"
+#define DISKS "d64|g64|nib|d71|g71|d81"
 #define GAME_FILES CARTRIDGES "|" PROGRAMS "|" TAPES "|" DISKS "|m3u"
 
 void retro_set_environment(retro_environment_t cb) {
@@ -804,7 +804,7 @@ static const struct Machine* choose(const struct MachineGame* g, const char* pat
 		if (wanted && !strcmp(wanted, m->key)) {
 			return m;
 		}
-		unsigned const claim = g->partCount ? m->claims(g) : g->tape ? g->tape->computer == m->tape ? 2 : 0 : 1;
+		unsigned const claim = g->partCount ? m->claims(g) : g->tape ? g->tape->computer == m->tape ? 2 : 0 : g->disk && arqDiskHeads(g->disk) == 2 ? m == &machineC128 ? 2 : 0 : 1;
 		// (A tape or a disk made for another computer may be in the wrong folder, but one that says the C64 may only not say)
 		unsigned const sure = claim == 2 && g->tape && !g->tape->computer ? 1 : claim;
 		unsigned const all = sure * 2 + (folderIs(m, path) ? 3 : 0);
@@ -835,7 +835,10 @@ static void insertDisk(struct ArqDisk* disk, unsigned side) {
 
 static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* name) {
 	(void) name;
-	return arqDiskOpenCommodore(data, size);
+	struct ArqDisk* const disk = arqDiskOpenCommodore(data, size);
+	// (A 1581's: 80 tracks of 10 sectors on each of two sides, and maybe a byte after those for each of DOS's)
+	enum { SMALL = 819200, SMALL_ERRORS = 3200 };
+	return disk || (size != SMALL && size != SMALL + SMALL_ERRORS) ? disk : arqDiskOpenSectors(data, SMALL, 2, 10, 2);
 }
 
 // A disk as the 1541's DOS formats it, for a game to save on: every sector is free but the map's and the first of the directory's
@@ -952,6 +955,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 		const char* const what = machine->roms[machine->driveRom].what;
 		unload();
 		arqLoadError(environ_cb, logger, "arqCMDR", "%s isn't in the system folder, and a game on disk needs it", what);
+		return false;
+	}
+	if (onDisk && arqDiskKind(firstDisk) == ARQ_DISK_SECTORS && machine != &machineC128) {
+		unload();
+		arqLoadError(environ_cb, logger, "arqCMDR", "%s", "this is a 1581's disk, which only the C128 has a drive for: set Computer to C128");
 		return false;
 	}
 	const char* wrong = "the game couldn't be read";

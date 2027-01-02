@@ -117,6 +117,11 @@ static void viaSync(struct Drive* d) {
 // --- The serial bus. Every output goes through an inverter: a 1, or a line that's an input, pulls low.
 
 uint8_t drivePulls(const struct Drive* d) {
+#if DRIVE_IS_1571
+	if (d->s.isSmall) {
+		return drive81Pulls(&d->small);
+	}
+#endif
 	if (!d->rom) {
 		return 0;
 	}
@@ -136,6 +141,12 @@ static uint8_t serialIn(const struct Drive* d) {
 }
 
 void driveLines(struct Drive* d, uint8_t low) {
+#if DRIVE_IS_1571
+	if (d->s.isSmall) {
+		drive81Lines(&d->small, low);
+		return;
+	}
+#endif
 	struct DriveState* const s = &d->s;
 	if (s->lines != low) {
 		viaSync(d);
@@ -148,6 +159,10 @@ void driveLines(struct Drive* d, uint8_t low) {
 
 #if DRIVE_IS_1571
 void driveFast(struct Drive* d, const uint8_t* edges, unsigned count) {
+	if (d->s.isSmall) {
+		drive81Fast(&d->small, edges, count);
+		return;
+	}
 	struct DriveState* const s = &d->s;
 	if (!d->rom || s->sends || !count) {
 		return;
@@ -162,6 +177,9 @@ void driveFast(struct Drive* d, const uint8_t* edges, unsigned count) {
 }
 
 unsigned driveEdges(struct Drive* d, uint8_t out[64]) {
+	if (d->s.isSmall) {
+		return drive81Edges(&d->small, out);
+	}
 	struct DriveState* const s = &d->s;
 	unsigned const count = s->edgeCount;
 	memcpy(out, s->edges, count);
@@ -224,6 +242,12 @@ static void seek(struct Drive* d) {
 }
 
 void driveFlush(struct Drive* d) {
+#if DRIVE_IS_1571
+	if (d->s.isSmall) {
+		drive81Flush(&d->small);
+		return;
+	}
+#endif
 	struct DriveState* const s = &d->s;
 	if (s->outBits && d->disk && !d->locked) {
 		uint32_t const from = (uint32_t) ((s->outFrom + TURN - s->turnAt % TURN) % TURN);
@@ -540,6 +564,12 @@ static void driveWrite(struct Drive* d, unsigned a, uint8_t v) {
 // --- The drive
 
 void driveReset(struct Drive* d) {
+#if DRIVE_IS_1571
+	if (d->s.isSmall) {
+		drive81Reset(&d->small);
+		return;
+	}
+#endif
 	struct DriveState* const s = &d->s;
 	if (!d->rom) {
 		return;
@@ -562,6 +592,16 @@ void drivePower(struct Drive* d, double computerHz) {
 	struct DriveState* const s = &d->s;
 	memset(s, 0, sizeof(*s));
 	d->idle = (struct DriveIdle) { .moved = true };
+#if DRIVE_IS_1571
+	d->hz = computerHz;
+	d->small.s = &s->small;
+	d->small.disk = d->disk, d->small.locked = d->locked;
+	if (d->small.rom && drive81Takes(d->disk)) {
+		s->isSmall = 1;
+		drive81Power(&d->small, computerHz);
+		return;
+	}
+#endif
 	d->ratio = (uint64_t) (1000000 / computerHz * 4294967296.0);
 	s->at.random = 0x1541;
 	// (Track 17, where the last disk may have left it. The reset turns the motor on for a moment, with other coils: from track 18 the head would
@@ -581,6 +621,20 @@ void drivePower(struct Drive* d, double computerHz) {
 
 void driveDisk(struct Drive* d, struct ArqDisk* disk) {
 	struct DriveState* const s = &d->s;
+#if DRIVE_IS_1571
+	// (Another kind of disk than the last needs the other drive, which is turned on with it in)
+	if (d->small.rom && disk && drive81Takes(disk) != (s->isSmall != 0)) {
+		driveFlush(d);
+		d->disk = disk;
+		drivePower(d, d->hz);
+		return;
+	}
+	if (s->isSmall) {
+		d->disk = disk;
+		drive81Disk(&d->small, disk);
+		return;
+	}
+#endif
 	driveFlush(d);
 	d->disk = disk;
 	s->swapEnds = MICROS(s) + SWAP;
@@ -648,6 +702,13 @@ static void skipRounds(struct Drive* d, int64_t* ahead) { (void) d, (void) ahead
 
 // The drive is run up to each time the computer looks at the bus or changes it. An instruction that would do its own part after that waits.
 void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
+#if DRIVE_IS_1571
+	if (d->s.isSmall) {
+		drive81Run(&d->small, cycles, looks);
+		d->s.motor = d->s.small.motor;
+		return;
+	}
+#endif
 	struct DriveState* const s = &d->s;
 	if (!d->rom) {
 		return;
@@ -683,10 +744,23 @@ void driveRun(struct Drive* d, uint64_t cycles, bool looks) {
 	s->part = (uint64_t) ahead;
 }
 
+#if DRIVE_IS_1571
+bool driveLight(const struct Drive* d) { return d->s.isSmall ? drive81Light(&d->small) : d->rom && viaDiskOutB(&d->s.via[1]) & LIGHT; }
+#else
 bool driveLight(const struct Drive* d) { return d->rom && viaDiskOutB(&d->s.via[1]) & LIGHT; }
+#endif
 
 void driveLoaded(struct Drive* d) {
 	struct DriveState* const s = &d->s;
+#if DRIVE_IS_1571
+	s->isSmall = s->isSmall && d->small.rom;
+	d->small.disk = d->disk, d->small.locked = d->locked;
+	if (s->isSmall) {
+		drive81Loaded(&d->small);
+		s->motor = s->small.motor;
+		return;
+	}
+#endif
 	dosLoaded(&s->cpu);
 	d->idle.moved = true;
 	viaSerialLoaded(&s->via[0]);

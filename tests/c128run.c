@@ -6,6 +6,7 @@
 // ROMS is a folder with basic64, kernal64, chargen, basiclo, basichi, kernal and maybe dos1541. A .prg is loaded, others go in the drive.
 // -n: NTSC. -s: a picture every so many frames. -e ends with what a test program writes to D7FF; -h prints a hash of all pictures and sound.
 // -w starts it with the 80-column screen.
+// -d starts the program or disk no sooner than this frame.
 // -4 gives the drive the 1541's DOS.
 // -i lists the addresses it waits at.
 // -t types a line at frame 250 (/ is Return). -k holds a key by its number in enum C64Key, -K one in enum C128Key. -l saves and loads the state before every frame.
@@ -104,7 +105,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	const char *name = "c128", *type = NULL;
-	unsigned frames = 300, every = 0, keys[32][4], keyCount = 0;
+	unsigned frames = 300, every = 0, later = 0, keys[32][4], keyCount = 0;
 	bool ends = false, hashes = false, keeps = false, wide = false, old = false, idle = false;
 	for (int i = 2; i < argc; i++) {
 		const char* const a = argv[i];
@@ -119,6 +120,7 @@ int main(int argc, char** argv) {
 				o.program = data, o.programSize = size;
 			} else {
 				o.drive.disk = arqDiskOpenCommodore(data, size);
+				o.drive.disk = o.drive.disk ? o.drive.disk : arqDiskOpenSectors(data, size > 819200 ? 819200 : size, 2, 10, 2);
 			}
 			continue;
 		}
@@ -128,6 +130,7 @@ int main(int argc, char** argv) {
 		case 'h': hashes = true; break;
 		case 'l': keeps = true; break;
 		case '4': old = true; break;
+		case 'd': later = (unsigned) atoi(argv[++i]); break;
 		case 'w': wide = true; break;
 		case 'i': idle = true; break;
 		case 'f': frames = (unsigned) atoi(argv[++i]); break;
@@ -157,6 +160,7 @@ int main(int argc, char** argv) {
 			o.drive.rom = twice;
 		}
 	}
+	o.drive.small.rom = o.drive.disk && drive81Takes(o.drive.disk) ? rom(argv[1], "dos1581", DRIVE_1581_ROM_SIZE) : NULL;
 	if (!c128Runs(&o)) {
 		return 2;
 	}
@@ -182,10 +186,16 @@ int main(int argc, char** argv) {
 			}
 			c128Type(&o, part);
 		}
+		o.autostart = frame >= later;
 		if (keeps) {
-			kept = o.m;
+			static struct Drive71State drive;
+			if (o.drive.rom) {
+				drive71Flush(&o.drive);
+			}
+			kept = o.m, drive = o.drive.s;
 			memset(&o.m, 0xA5, sizeof(o.m));
-			o.m = kept;
+			memset(&o.drive.s, 0xA5, sizeof(o.drive.s));
+			o.m = kept, o.drive.s = drive;
 			c128Loaded(&o);
 		}
 		c128Frame(&o);

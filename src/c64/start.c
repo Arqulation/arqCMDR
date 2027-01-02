@@ -26,7 +26,17 @@ static unsigned byteAt(const struct ArqDiskTrack* t, uint32_t at) {
 
 // Reads one of DOS's sectors
 static bool sector(struct ArqDisk* disk, unsigned track, unsigned number, uint8_t out[256]) {
-	enum { SYNC = 10, HEADER = 8, DATA = 7 };
+	enum { SYNC = 10, HEADER = 8, DATA = 7, SMALL_SECTORS = 40 };
+	// (A 1581's has the same sectors, 40 a track, in order)
+	if (arqDiskKind(disk) == ARQ_DISK_SECTORS) {
+		size_t size = 0, at = ((size_t) track * SMALL_SECTORS + number - SMALL_SECTORS) * 256;
+		const uint8_t* const file = arqDiskFile(disk, &size);
+		if (!track || number >= SMALL_SECTORS || at + 256 > size) {
+			return false;
+		}
+		memcpy(out, file + at, 256);
+		return true;
+	}
 	const struct ArqDiskTrack* const t = track ? arqDiskTrack(disk, (track - 1) * 2, 0) : NULL;
 	bool found = false;
 	// (Twice around, for the one that goes on over the end)
@@ -56,6 +66,12 @@ static bool sector(struct ArqDisk* disk, unsigned track, unsigned number, uint8_
 		}
 	}
 	return false;
+}
+
+// Where the directory is, and how many tracks there are
+struct Layout { uint8_t directory, first, tracks; };
+static struct Layout layout(const struct ArqDisk* disk) {
+	return disk && arqDiskKind(disk) == ARQ_DISK_SECTORS ? (struct Layout) { 40, 3, 80 } : (struct Layout) { 18, 1, 35 };
 }
 
 // Loaders that count cycles, by the CRC of the first sector of the disk's first program: each works on one kind of C64 only. The first
@@ -132,12 +148,14 @@ static bool moved(const uint8_t first[256]) {
 // and there's one that starts itself. Where there's neither, it's the shortest of BASIC's that was saved from another place (*away). Gives its
 // name and its first sector. After the first has run and done nothing (again), it's another of BASIC's that loads more.
 static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst[256], bool again, bool* away) {
-	enum { DIRECTORY = 18, SECTORS = 19, MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
+	enum { MOST = 64, PROGRAM = 0x82, BASIC = 0x0801 };
 	uint8_t list[256], first[256];
 	unsigned length = 0, least = 0x10000, files = 0, loaded = 0, loadedEnd = 0, itselfLength = 0, awayLength = 0, awayLeast = 0x10000;
 	uint8_t itself[16], itselfFirst[256], awayName[16], awayFirst[256];
+	struct Layout const l = layout(disk);
+	enum { SECTORS = 40 };  // (at most in the directory's track)
 	*away = false;
-	for (unsigned at = 1, n = 0; n < SECTORS && at < SECTORS && sector(disk, DIRECTORY, at, list); n++) {
+	for (unsigned at = l.first, n = 0; n < SECTORS && at < SECTORS && sector(disk, l.directory, at, list); n++) {
 		for (unsigned e = 0; e < 256 && files < MOST; e += 32) {
 			const uint8_t* const entry = list + e;
 			unsigned const blocks = entry[30] | entry[31] << 8;
@@ -146,7 +164,7 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 				continue;
 			}
 			files++;
-			if (entry[3] > 35 || !sector(disk, entry[3], entry[4], first)) {
+			if (entry[3] > l.tracks || !sector(disk, entry[3], entry[4], first)) {
 				continue;
 			}
 			// (A quote would end the name where it's typed)
@@ -180,7 +198,7 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 				awayLength = size, awayLeast = blocks;
 			}
 		}
-		if (list[0] != DIRECTORY) {
+		if (list[0] != l.directory) {
 			break;
 		}
 		at = list[1];
@@ -200,13 +218,13 @@ static unsigned starter(struct ArqDisk* disk, uint8_t name[16], uint8_t itsFirst
 
 // The first sector of the disk's first file, and its name as the directory has it
 static bool firstSector(struct ArqDisk* disk, uint8_t first[256], uint8_t name[16]) {
-	enum { DIRECTORY = 18 };
+	struct Layout const l = layout(disk);
 	uint8_t list[256];
-	if (!disk || !sector(disk, DIRECTORY, 1, list)) {
+	if (!disk || !sector(disk, l.directory, l.first, list)) {
 		return false;
 	}
 	memcpy(name, list + 5, 16);
-	return list[3] <= 35 && sector(disk, list[3], list[4], first);
+	return list[3] <= l.tracks && sector(disk, list[3], list[4], first);
 }
 
 unsigned diskLoadsAt(struct ArqDisk* disk) {
@@ -214,15 +232,52 @@ unsigned diskLoadsAt(struct ArqDisk* disk) {
 	return firstSector(disk, first, name) ? first[2] | (unsigned) first[3] << 8 : 0;
 }
 
-bool c64Starts(struct ArqDisk* disk) {
-	enum { DIRECTORY = 18, TRACKS = 35, CLOSED = 0x80, PROGRAM = 2 };
+unsigned c128Starter(struct ArqDisk* disk, uint8_t name[16], unsigned* length) {
+	enum { PROGRAM = 0x82, SECTORS = 40, BASIC_64 = 0x0801, BASIC = 0x1C01, BASIC_BITMAP = 0x4001 };
+	struct Layout const l = layout(disk);
 	uint8_t list[256], first[256];
-	if (!disk || !sector(disk, DIRECTORY, 1, list)) {
+	unsigned from = 0;
+	*length = 0;
+	for (unsigned at = l.first, n = 0; disk && n < SECTORS && at < SECTORS && sector(disk, l.directory, at, list); n++) {
+		for (unsigned e = 0; e < 256; e += 32) {
+			const uint8_t* const entry = list + e;
+			if ((entry[2] & 0x8F) != PROGRAM || !entry[3] || entry[3] > l.tracks || !sector(disk, entry[3], entry[4], first)) {
+				continue;
+			}
+			unsigned const start = first[2] | (unsigned) first[3] << 8;
+			bool const its = start == BASIC || start == BASIC_BITMAP;
+			if (from && !its) {
+				continue;
+			}
+			unsigned size = 0;
+			while (size < 16 && entry[5 + size] != 0xA0 && entry[5 + size] != '"' && entry[5 + size] != '\r') {
+				size++;
+			}
+			memcpy(name, entry + 5, 16);
+			*length = n || e ? size : 0;
+			from = start;
+			if (its || start == BASIC_64) {
+				return from;
+			}
+		}
+		if (list[0] != l.directory) {
+			break;
+		}
+		at = list[1];
+	}
+	return from;
+}
+
+bool c64Starts(struct ArqDisk* disk) {
+	enum { CLOSED = 0x80, PROGRAM = 2 };
+	struct Layout const l = layout(disk);
+	uint8_t list[256], first[256];
+	if (!disk || !sector(disk, l.directory, l.first, list)) {
 		return false;
 	}
 	for (unsigned e = 0; e < 256; e += 32) {
 		const uint8_t* const entry = list + e;
-		if ((entry[2] & 0x87) == (CLOSED | PROGRAM) && entry[3] && entry[3] <= TRACKS && sector(disk, entry[3], entry[4], first)) {
+		if ((entry[2] & 0x87) == (CLOSED | PROGRAM) && entry[3] && entry[3] <= l.tracks && sector(disk, entry[3], entry[4], first)) {
 			return true;
 		}
 	}

@@ -16,6 +16,7 @@
 #include "m6522.h"
 #if DRIVE_IS_1571
 #include "cia.h"
+#include "drive81.h"
 #include "wd179x.h"
 #endif
 
@@ -72,6 +73,8 @@ struct DriveState {
 	uint8_t sends;             // the CIA's serial port drives the bus
 	uint8_t byteWaits;         // at 2 MHz: the last byte's line is still low
 	uint8_t edges[64], edgeCount;  // what the CIA has sent and the computer has not yet seen (driveEdges)
+	uint8_t isSmall;           // a 1581 is connected in its place, for a disk of that one's
+	struct Drive81State small;
 #endif
 };
 
@@ -88,6 +91,10 @@ struct Drive {
 	struct ArqDisk* disk;      // the caller's, NULL for none
 	bool locked;               // the disk's notch is covered
 	const struct ArqDiskTrack* track;
+#if DRIVE_IS_1571
+	struct Drive81 small;      // (with a ROM only if the caller has given it one)
+	double hz;
+#endif
 	uint64_t ratio;            // its microseconds in one of the computer's cycles, times 2^32
 };
 

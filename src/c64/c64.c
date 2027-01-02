@@ -884,11 +884,32 @@ static bool program(struct C64* o) {
 	if (size < 3) {
 		return false;
 	}
-	unsigned const at = data[0] | data[1] << 8;
+	unsigned at = data[0] | data[1] << 8;
 	size -= 2;
 	if (at + size > 0x10000) {
 		return false;
 	}
+#if C64_IS_128
+	// (One made while there was a bitmap. As LOAD does it goes where BASIC's programs are now, and its lines say anew where the next is)
+	enum { WITH_BITMAP = 0x4001, TEXT = 0x2D };
+	if (!is64(o) && at == WITH_BITMAP) {
+		uint8_t* const ram = o->m.ram;
+		at = ram[TEXT] | ram[TEXT + 1] << 8;
+		if (at + size > 0xFF00) {
+			return false;
+		}
+		memcpy(ram + at, data + 2, size);
+		for (unsigned line = at; line + 4 < at + size && (ram[line] || ram[line + 1]);) {
+			unsigned next = line + 4;
+			while (next < at + size && ram[next]) {
+				next++;
+			}
+			next++;
+			ram[line] = (uint8_t) next, ram[line + 1] = (uint8_t) (next >> 8);
+			line = next;
+		}
+	} else
+#endif
 	memcpy(o->m.ram + at, data + 2, size);
 	unsigned const end = (unsigned) (at + size);
 #if C64_IS_128
@@ -934,10 +955,21 @@ static void startDisk(struct C64* o) {
 #if C64_IS_128
 	if (!is64(o)) {
 		// A disk that starts by itself has done so before BASIC is ready. Else its first program is BASIC's, or a C64's, or one that's started where it loads
-		unsigned const from = diskLoadsAt(o->drive.disk);
-		if (m->started == FRESH) {
-			c64Type(o, from == 0x0801 ? "GO64\rY\r" : !from || from == 0x1C01 || from == 0x4001 ? "RUN\"*\"\r" : "BOOT\"*\"\r");
-			m->started = from == 0x0801 ? FRESH : DONE;
+		uint8_t its[17] = { 0 };
+		unsigned size = 0;
+		unsigned const from = c128Starter(o->drive.disk, its, &size);
+		if (from == 0x0801) {
+			c64Type(o, "GO64\rY\r");
+		} else if (m->started == FRESH || m->started == TYPING) {
+			// (In parts, as ten characters are all that wait)
+			char text[28];
+			its[size ? size : 1] = 0;
+			its[0] = size ? its[0] : '*';
+			int const all = snprintf(text, sizeof(text), "%s\"%s\"\r", !from || from == 0x1C01 || from == 0x4001 ? "RUN" : "BOOT", (const char*) its);
+			m->typed = m->started == TYPING && m->typed < all ? m->typed : 0;
+			c64Type(o, text + m->typed);
+			m->typed += PART;
+			m->started = m->typed < all ? TYPING : DONE;
 			m->again = m->started == DONE;
 		}
 		return;

@@ -14,7 +14,7 @@
 static struct C128 c128;
 bool c128Wide;
 
-enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, DOS_1541, ROMS };
+enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, DOS_1541, DOS_1581, ROMS };
 static const struct MachineRom roms[ROMS] = {
 	// (A C128's BASIC and KERNAL for C64 mode are the C64's own)
 	{ "the C64's BASIC (basic-901226-01.bin)", C64_BASIC_SIZE, true,
@@ -33,6 +33,8 @@ static const struct MachineRom roms[ROMS] = {
 		{ { "dos1571-310654-05.bin", 0x5755BAE3 }, { "1571-rom.310654-05.bin", 0x5755BAE3 }, { "310654-05.u2", 0x5755BAE3 }, { "dos1571", 0x5755BAE3 }, { "1571", 0x5755BAE3 }, { NULL, 0 } } },
 	{ "the 1541's DOS (dos1541-325302-01+901229-05.bin)", DRIVE_ROM_SIZE, false,
 		{ { "dos1541-325302-01+901229-05.bin", 0x57224CDE }, { "dos1541", 0x57224CDE }, { "1541", 0x57224CDE }, { NULL, 0 } } },
+	{ "the 1581's DOS (dos1581-318045-02.bin)", DRIVE_1581_ROM_SIZE, false,
+		{ { "dos1581-318045-02.bin", 0xA9011B84 }, { "1581-rom.318045-02.bin", 0xA9011B84 }, { "318045-02.u2", 0xA9011B84 }, { "dos1581", 0xA9011B84 }, { "1581", 0xA9011B84 }, { NULL, 0 } } },
 };
 
 static bool ends(const char* name, const char* ending) {
@@ -52,7 +54,7 @@ static unsigned claims(const struct MachineGame* g) {
 
 static void closeGame(void) {
 	c128.tape = NULL, c128.program = NULL;
-	c128.drive.disk = NULL, c128.drive.rom = NULL;
+	c128.drive.disk = NULL, c128.drive.rom = NULL, c128.drive.small.rom = NULL;
 	c128.roms = (struct C128Roms) { 0 };
 }
 
@@ -68,6 +70,11 @@ static bool openGame(const struct MachineGame* g, const char** wrong) {
 			memcpy(twice + DRIVE_ROM_SIZE, g->roms[DOS_1541], DRIVE_ROM_SIZE);
 		}
 		c128.drive.rom = g->roms[DOS] ? g->roms[DOS] : twice;
+		c128.drive.small.rom = g->roms[DOS_1581];
+		if (drive81Takes(g->disk) && !g->roms[DOS_1581]) {
+			*wrong = "the 1581's DOS (dos1581-318045-02.bin) isn't in the system folder, and this disk needs it";
+			return false;
+		}
 		c128.drive.disk = g->disk;
 	} else if (g->partCount) {
 		const struct MachinePart* const p = &g->parts[0];

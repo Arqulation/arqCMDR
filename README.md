@@ -1,15 +1,15 @@
 # arqCMDR
 
 An emulator of Commodore's 8-bit computers, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. It has the Commodore 64 and the VIC-20, with cartridges, tapes, disks and programs (`docs/ROADMAP.md` has what's
+app. It has the Commodore 64, the VIC-20 and the Commodore 128, with cartridges, tapes, disks and programs (`docs/ROADMAP.md` has what's
 still to come: the other computers).
 
-It picks the computer by the game: by its file, by what a tape says it was made for, or by the name of its folder (`c64` or
-`vic20`), which a disk needs. "Computer" (Core Options > System) says which one instead.
+It picks the computer by the game: by its file, by what a tape says it was made for, or by the name of its folder (`c64`,
+`vic20` or `c128`), which a disk needs unless it has two sides: those are the C128's. "Computer" (Core Options > System) says which one instead.
 
 ## System ROMs
 
-These go in the system folder, or in `vice/C64` and `vice/VIC20` in it (or `data` for `vice`). They're known by their contents,
+These go in the system folder, or in `vice/C64`, `vice/VIC20`, `vice/C128` and `vice/DRIVES` in it (or `data` for `vice`). They're known by their contents,
 and none is built in. Only cartridges made for the Max Machine run without them.
 
 | File | What it is |
@@ -18,11 +18,16 @@ and none is built in. Only cartridges made for the Max Machine run without them.
 | `kernal-901227-03.bin` | The KERNAL, 8 KB |
 | `chargen-901225-01.bin` | The characters, 4 KB |
 | `kernal-390852-01.bin` | The C64 Games System's KERNAL, 8 KB: its cartridges use it, and one won't start without it |
-| `dos1541-325302-01+901229-05.bin` | The 1541 disk drive's DOS, for games on disk (both computers) |
+| `dos1541-325302-01+901229-05.bin` | The 1541 disk drive's DOS, for games on disk |
 | `basic-901486-01.bin` | The VIC-20's BASIC, 8 KB |
 | `kernal-901486-07.bin` | The VIC-20's KERNAL, 8 KB |
 | `kernal-901486-06.bin` | The American VIC-20's KERNAL, 8 KB: without it the other is used for both |
 | `chargen-901460-03.bin` | The VIC-20's characters, 4 KB |
+| `basiclo-318018-04.bin`, `basichi-318019-04.bin` | The C128's BASIC, two files of 16 KB. It needs the C64's BASIC and KERNAL too |
+| `kernal-318020-05.bin` | The C128's KERNAL, 16 KB |
+| `characters.390059-01.bin` | The C128's characters, 8 KB |
+| `dos1571-310654-05.bin` | The 1571 disk drive's DOS, 32 KB, for the C128's disks. Without it the C128 uses the 1541's, which reads one side |
+| `dos1581-318045-02.bin` | The 1581 disk drive's DOS, 32 KB: `.d81` disks need it |
 
 ## VIC-20 cartridges
 

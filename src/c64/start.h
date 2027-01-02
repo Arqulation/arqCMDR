@@ -17,6 +17,10 @@ unsigned c64Starter(struct ArqDisk* disk, uint8_t name[16], bool again, bool* aw
 // Where the disk's first program was saved from, or 0 without one
 unsigned diskLoadsAt(struct ArqDisk* disk);
 
+// For a C128: the disk's first program if it's BASIC's (of the C128 or the C64), or the first one further on that's the C128 BASIC's, or else the
+// first. Gives where it was saved from, 0 with none, and its name, whose length is 0 when it's the directory's first entry ("*" is enough) or can't be typed
+unsigned c128Starter(struct ArqDisk* disk, uint8_t name[16], unsigned* length);
+
 // Whether there's a program on the disk at all, among its first files
 bool c64Starts(struct ArqDisk* disk);
 
