@@ -377,8 +377,8 @@ static void getGeometry(struct retro_game_geometry* g) {
 	memset(g, 0, sizeof(*g));
 	g->base_width = showWidth;
 	g->base_height = showHeight;
-	g->max_width = machine == &machineC128 ? DOTS_MOST : TED_DOTS > VIC2_DOTS ? TED_DOTS : VIC2_DOTS;
-	g->max_height = machine == &machineC128 ? ROWS_MOST : TED_ROWS_MOST > VIC2_ROWS_MOST ? TED_ROWS_MOST : VIC2_ROWS_MOST;
+	g->max_width = machine == &machineC128 ? DOTS_MOST : VIC2_DOTS;
+	g->max_height = machine == &machineC128 ? ROWS_MOST : (int) TED_ROWS_MOST > (int) VIC2_ROWS_MOST ? (int) TED_ROWS_MOST : (int) VIC2_ROWS_MOST;
 	struct MachinePicture p;
 	machine->picture(&p);
 	g->aspect_ratio = (float) (g->base_width * p.aspect / g->base_height);

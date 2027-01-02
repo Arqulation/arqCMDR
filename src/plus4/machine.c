@@ -148,7 +148,7 @@ static void press(enum C64Key key, bool held) {
 		return;
 	}
 	for (unsigned n = 0; n < sizeof(more) / sizeof(more[0]); n++) {
-		if ((unsigned) key == C64_KEYS_ALL + more[n].from) {
+		if ((unsigned) key == (unsigned) C64_KEYS_ALL + more[n].from) {
 			held2[n] = held;
 			plus4Extra(&plus4, (enum Plus4Extra) more[n].to, held2[n] || held1[twins[more[n].to]]);
 		}
