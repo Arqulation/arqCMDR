@@ -142,8 +142,8 @@ static inline void character(struct Pet* o, uint8_t* to, uint8_t c, unsigned lin
 static inline void counters(struct Pet* o) {
 	struct PetMachine* const m = &o->m;
 	if (m->line < SHOWN_LINES && m->column < SHOWN_COLUMNS && o->draw) {
-		// (The first ones are dark while their 6520 says so)
-		bool const dark = m->model == PET_2001 && m->pia[KEYBOARD][M6520_A].c2 && m->pia[KEYBOARD][M6520_A].control & M6520_C2_OUT;
+		// (The first ones are dark while this line is low: programs do it with 52 at 59409, and end it with 60, which is what the KERNAL leaves there)
+		bool const dark = m->model == PET_2001 && !m->pia[KEYBOARD][M6520_A].c2;
 		uint8_t* const to = o->picture[PET_BORDER + m->line] + PET_BORDER + m->column * 8;
 		if (dark) {
 			memset(to, 0, 8);

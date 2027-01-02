@@ -56,4 +56,5 @@ failures are listed here, and every game of its kind starts and answers the cont
 - [ ] Memory expansions
 - [x] The Plus/4 and the C16: the TED, and their cartridges, tapes, programs and 1541 disks
 - [ ] The 1551
-- [ ] The PET
+- [x] The PET: the 2001, 3032, 4032 and 8032 (with the 8096's memory), programs, tapes and the 2031 disk drive
+- [ ] A printer, and the PET's second tape deck
