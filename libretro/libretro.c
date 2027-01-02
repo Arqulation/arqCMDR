@@ -33,7 +33,7 @@ static retro_input_state_t input_state_cb;
 static retro_log_printf_t logger;
 
 // The computers, and the one that's on
-static const struct Machine* const machines[] = { &machineC64, &machineVic20 };
+static const struct Machine* const machines[] = { &machineC64, &machineVic20, &machineC128 };
 enum { MACHINES = sizeof(machines) / sizeof(*machines) };
 static const struct Machine* machine = &machineC64;
 const struct Machine* coreMachine(void) { return machine; }
@@ -74,7 +74,7 @@ static const struct KeysName keyNames[] = {
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_cmdr_machine", "Computer", NULL,
 		"Auto: the one the game is for, by its file or the name of its folder. Applies to the next game that's loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "c64", "C64" }, { "vic20", "VIC-20" }, { NULL, NULL } }, "auto" },
+		NULL, "system", { { "auto", "Auto" }, { "c64", "C64" }, { "vic20", "VIC-20" }, { "c128", "C128" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_vic20_memory", "VIC-20 Memory", NULL,
 		"RAM beyond the VIC-20's own 5 KB. Auto: what a program needs, by where it loads, and none for a cartridge, a tape or a disk. "
 		"Applies to the next game that's loaded.",

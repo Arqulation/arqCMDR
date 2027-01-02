@@ -91,11 +91,13 @@ struct Machine {
 	size_t ramSize;
 };
 
-extern const struct Machine machineC64, machineVic20;
+extern const struct Machine machineC64, machineVic20, machineC128;
 // The one the core has on (libretro.c)
 const struct Machine* coreMachine(void);
+#if !C64_IS_128  // (c128.h gives its names to the C128)
 // The C64 itself, for what only it has: its SID, its ports' paddles and mice, and cartridges that keep something
 extern struct C64 c64;
+#endif
 // The VIC-20's memory beyond its own, for the next time it's opened: a set of VIC20_3K and so on, or -1 for what the game wants
 extern int vic20Memory;
 

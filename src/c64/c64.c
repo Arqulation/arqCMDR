@@ -774,6 +774,13 @@ enum { KEYS_WAITING = 0xC6, CURSOR_OFF = 0xCC, KEYS_AT = 0x277 };
 
 bool c64Ready(const struct C64* o) {
 	const struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	if (!is64(o)) {
+		// (Where the KERNAL looks at how many keys wait: seen)
+		enum { NDX = 0xD0, LOOKS = 0xC25E, LOOKS_END = 0xC264 };
+		return m->mmu.mode & MMU_8502 && o->pages[0xC2] == o->roms.kernal128 + 0x200 && !m->ram[NDX] && m->cpu.pc >= LOOKS && m->cpu.pc < LOOKS_END;
+	}
+#endif
 	enum { WAIT = 0xE5CD, WAIT_END = 0xE5D6 };
 	unsigned const first = o->roms.readyWaitEnd ? o->roms.readyWait : WAIT;
 	unsigned const end = o->roms.readyWaitEnd ? o->roms.readyWaitEnd : WAIT_END;
@@ -813,6 +820,13 @@ static bool program(struct C64* o) {
 	}
 	memcpy(o->m.ram + at, data + 2, size);
 	unsigned const end = (unsigned) (at + size);
+#if C64_IS_128
+	if (!is64(o)) {
+		enum { TEXT_TOP = 0x1210 };  // where the BASIC program ends; its variables are in the other bank
+		o->m.ram[TEXT_TOP] = (uint8_t) end, o->m.ram[TEXT_TOP + 1] = (uint8_t) (end >> 8);
+		return true;
+	}
+#endif
 	// BASIC's variables start after it, and LOAD's end address
 	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0xAE };
 	for (unsigned n = 0; n < sizeof(ends); n++) {

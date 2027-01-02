@@ -1,0 +1,118 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// The C128 as one of the machines
+
+#include "c128.h"
+#include "machine.h"
+#include "palette.h"
+
+#include <string.h>
+#include <strings.h>
+
+static struct C128 c128;
+
+enum { BASIC, KERNAL, CHARS, BASIC_LOW, BASIC_HIGH, KERNAL_128, DOS, ROMS };
+static const struct MachineRom roms[ROMS] = {
+	// (A C128's BASIC and KERNAL for C64 mode are the C64's own)
+	{ "the C64's BASIC (basic-901226-01.bin)", C64_BASIC_SIZE, true,
+		{ { "basic-901226-01.bin", 0xF833D117 }, { "basic.901226-01.bin", 0xF833D117 }, { "901226-01.u3", 0xF833D117 }, { "basic64", 0xF833D117 }, { "basic", 0xF833D117 }, { NULL, 0 } } },
+	{ "the C64's KERNAL (kernal-901227-03.bin)", C64_KERNAL_SIZE, true,
+		{ { "kernal-901227-03.bin", 0xDBE3E7C7 }, { "kernal.901227-03.bin", 0xDBE3E7C7 }, { "901227-03.u4", 0xDBE3E7C7 }, { "kernal64", 0xDBE3E7C7 }, { "kernal", 0xDBE3E7C7 }, { NULL, 0 } } },
+	{ "the C128's characters (characters.390059-01.bin)", C128_CHARS_SIZE, true,
+		{ { "characters.390059-01.bin", 0x6AAAAFE6 }, { "chargen-390059-01.bin", 0x6AAAAFE6 }, { "390059-01.u18", 0x6AAAAFE6 }, { "chargen", 0x6AAAAFE6 }, { NULL, 0 } } },
+	{ "the C128's BASIC, first half (basiclo-318018-04.bin)", C128_BASIC_SIZE, true,
+		{ { "basiclo-318018-04.bin", 0x9F9C355B }, { "basic.318018-04.bin", 0x9F9C355B }, { "318018-04.u33", 0x9F9C355B }, { "basiclo", 0x9F9C355B }, { NULL, 0 } } },
+	{ "the C128's BASIC, second half (basichi-318019-04.bin)", C128_BASIC_SIZE, true,
+		{ { "basichi-318019-04.bin", 0x6E2C91A7 }, { "basic.318019-04.bin", 0x6E2C91A7 }, { "318019-04.u34", 0x6E2C91A7 }, { "basichi", 0x6E2C91A7 }, { NULL, 0 } } },
+	{ "the C128's KERNAL (kernal-318020-05.bin)", C128_KERNAL_SIZE, true,
+		{ { "kernal-318020-05.bin", 0xBA456B8E }, { "kernal.318020-05.bin", 0xBA456B8E }, { "318020-05.u35", 0xBA456B8E }, { "kernal", 0xBA456B8E }, { NULL, 0 } } },
+	{ "the 1541's DOS (dos1541-325302-01+901229-05.bin)", DRIVE_ROM_SIZE, false,
+		{ { "dos1541-325302-01+901229-05.bin", 0x57224CDE }, { "dos1541", 0x57224CDE }, { "1541", 0x57224CDE }, { NULL, 0 } } },
+};
+
+static bool ends(const char* name, const char* ending) {
+	const char* const dot = strrchr(name, '.');
+	return dot && !strcasecmp(dot + 1, ending);
+}
+
+// A BASIC program of its own is at 1C01, or at 4001 once there's a bitmap
+static unsigned claims(const struct MachineGame* g) {
+	const struct MachinePart* const p = &g->parts[0];
+	if (!ends(p->name, "prg") || p->size < 3) {
+		return 0;
+	}
+	unsigned const at = p->data[0] | p->data[1] << 8;
+	return at == 0x1C01 || at == 0x4001 ? 2 : 0;
+}
+
+static void closeGame(void) {
+	c128.tape = NULL, c128.program = NULL;
+	c128.drive.disk = NULL, c128.drive.rom = NULL;
+	c128.roms = (struct C128Roms) { 0 };
+}
+
+static bool openGame(const struct MachineGame* g, const char** wrong) {
+	c128Init(&c128);
+	c128.roms = (struct C128Roms) { .basic = g->roms[BASIC], .kernal = g->roms[KERNAL], .chars = g->roms[CHARS], .basicLow = g->roms[BASIC_LOW],
+		.basicHigh = g->roms[BASIC_HIGH], .kernal128 = g->roms[KERNAL_128] };
+	if (g->disk) {
+		c128.drive.rom = g->roms[DOS];
+		c128.drive.disk = g->disk;
+	} else if (g->partCount) {
+		const struct MachinePart* const p = &g->parts[0];
+		if (!ends(p->name, "prg") || p->size < 3) {
+			*wrong = "this isn't a program for the C128";
+			return false;
+		}
+		c128.program = p->data, c128.programSize = p->size;
+	}
+	c128.tape = g->tape;
+	return true;
+}
+
+static bool runs(void) { return c128Runs(&c128); }
+static void setVideo(enum C64Video video) { c128SetVideo(&c128, video); }
+static bool pal(void) { return c128.video == C64_PAL || c128.video == C64_PAL_N; }
+static void setAutostart(bool on) { c128.autostart = on; }
+static void power(void) { c128Power(&c128); }
+
+static void frame(bool draw) {
+	c128.draw = draw;
+	c128Frame(&c128);
+}
+
+static double frameHz(void) { return c128FrameHz(&c128); }
+static double soundHz(void) { return c128SoundHz(&c128); }
+
+static const int16_t* sound(size_t* samples) {
+	*samples = c128.samples;
+	return c128.sound;
+}
+
+static void picture(struct MachinePicture* out) {
+	unsigned const rows = c128Rows(&c128), top = vic2Top((enum Vic2Model) c128.m.vic.model);
+	// (A dot is an eighth of a cycle; 7.375 and 6.136 MHz are square ones on 50 and 60 Hz televisions)
+	*out = (struct MachinePicture) { .dots = c128.picture[0], .pitch = VIC2_DOTS, .width = VIC2_LEFT + 320 + 32, .height = rows, .left = VIC2_LEFT, .right = 32,
+		.top = top, .bottom = rows - top - 200, .aspect = (pal() ? 7375000.0 : 135000000.0 / 22.0) / (8.0 * c128Hz(&c128)) };
+}
+
+static void palette(uint32_t out[256]) { paletteVic2(out); }
+static void press(enum C64Key key, bool held) { c128Key(&c128, key, held); }
+static void pads(uint8_t first, uint8_t second) { c128Pads(&c128, first, second); }
+static unsigned stickPort(void) { return c128StickPort(&c128); }
+static void pots(unsigned port, uint8_t x, uint8_t y) { c128Pots(&c128, port, x, y); }
+static bool usesPaddles(void) { return c128UsesPaddles(&c128); }
+static void insertTape(const struct ArqTape* tape) { c128Tape(&c128, tape); }
+static bool tapeRuns(void) { return c128TapeRuns(&c128); }
+static void insertDisk(struct ArqDisk* disk) { c128Disk(&c128, disk); }
+static void loaded(void) { c128Loaded(&c128); }
+
+const struct Machine machineC128 = {
+	.name = "C128", .key = "c128", .roms = roms, .romCount = ROMS, .tape = ARQ_TAPE_C64, .driveRom = DOS, .claims = claims, .open = openGame,
+	.close = closeGame, .runs = runs, .setVideo = setVideo, .pal = pal, .setAutostart = setAutostart, .power = power, .frame = frame, .frameHz = frameHz,
+	.soundHz = soundHz, .sound = sound, .picture = picture, .palette = palette, .press = press, .pads = pads, .padCount = 2, .stickPort = stickPort, .pots = pots,
+	.usesPaddles = usesPaddles, .turned = &c128.m.turned, .potPorts = &c128.m.potPorts, .insertTape = insertTape, .tapeRuns = tapeRuns, .insertDisk = insertDisk, .drive = &c128.drive, .state = &c128.m,
+	.stateSize = sizeof(c128.m), .loaded = loaded, .ram = c128.m.ram, .ramSize = sizeof(c128.m.ram),
+};

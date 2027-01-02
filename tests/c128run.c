@@ -2,9 +2,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// Runs the C128 without a frontend: c128run ROMS [file] [-n] [-f frames] [-s every] [-o name] [-e] [-h] [-l] [-t TEXT] [-k FRAME:KEY[:FRAMES]] [-K FRAME:KEY[:FRAMES]]
+// Runs the C128 without a frontend: c128run ROMS [file] [-n] [-f frames] [-s every] [-o name] [-e] [-h] [-l] [-i] [-t TEXT] [-k FRAME:KEY[:FRAMES]] [-K FRAME:KEY[:FRAMES]]
 // ROMS is a folder with basic64, kernal64, chargen, basiclo, basichi, kernal and maybe dos1541. A .prg is loaded, others go in the drive.
 // -n: NTSC. -s: a picture every so many frames. -e ends with what a test program writes to D7FF; -h prints a hash of all pictures and sound.
+// -i lists the addresses it waits at.
 // -t types a line at frame 250 (/ is Return). -k holds a key by its number in enum C64Key, -K one in enum C128Key. -l saves and loads the state before every frame.
 // The text on its 40-column screen is printed at the end.
 
@@ -84,7 +85,7 @@ int main(int argc, char** argv) {
 	}
 	const char *name = "c128", *type = NULL;
 	unsigned frames = 300, every = 0, keys[32][4], keyCount = 0;
-	bool ends = false, hashes = false, keeps = false;
+	bool ends = false, hashes = false, keeps = false, idle = false;
 	for (int i = 2; i < argc; i++) {
 		const char* const a = argv[i];
 		if (a[0] != '-') {
@@ -106,6 +107,7 @@ int main(int argc, char** argv) {
 		case 'e': ends = true; break;
 		case 'h': hashes = true; break;
 		case 'l': keeps = true; break;
+		case 'i': idle = true; break;
 		case 'f': frames = (unsigned) atoi(argv[++i]); break;
 		case 's': every = (unsigned) atoi(argv[++i]); break;
 		case 'o': name = argv[++i]; break;
@@ -164,6 +166,19 @@ int main(int argc, char** argv) {
 		}
 	}
 	screen(&o);
+	if (idle) {
+		// Where the 8502 is while nothing happens, for c128Ready
+		static uint32_t at[0x10000];
+		for (unsigned n = 0; n < 200000; n++) {
+			c128Step(&o);
+			at[o.m.cpu.pc]++;
+		}
+		for (unsigned a = 0; a < 0x10000; a++) {
+			if (at[a] > 2000) {
+				printf("%04X %u\n", a, at[a]);
+			}
+		}
+	}
 	if (ends) {
 		printf("%s\n", o.told < 0 ? "no answer" : o.told ? "FAIL" : "PASS");
 	}
