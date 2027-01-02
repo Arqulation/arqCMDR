@@ -46,7 +46,8 @@ enum { BASIC_AT = 0x401 };
 // A VIC-20 with 3 KB more has BASIC at the same place, but its ends at 1E00
 static unsigned itsProgram(const uint8_t* data, size_t size) {
 	enum { VIC20_ENDS = 0x1E00 };
-	return size < 3 || (data[0] | data[1] << 8) != BASIC_AT ? 0 : BASIC_AT + size - 2 > VIC20_ENDS ? 3 : 1;
+	unsigned const at = size < 3 ? 0 : data[0] | data[1] << 8;
+	return at != BASIC_AT && at != BASIC_AT - 1 ? 0 : BASIC_AT + size - 2 > VIC20_ENDS ? 3 : 1;
 }
 
 static unsigned claims(const struct MachineGame* g) {

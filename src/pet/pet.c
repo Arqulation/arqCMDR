@@ -438,7 +438,7 @@ static bool program(struct Pet* o) {
 		o->m.ram[placesOf(o)->ends + n * 2] = (uint8_t) end;
 		o->m.ram[placesOf(o)->ends + n * 2 + 1] = (uint8_t) (end >> 8);
 	}
-	if (at == BASIC) {
+	if (at <= BASIC && end > BASIC) {  // (some were saved with the 0 before it)
 		relink(o->m.ram, BASIC, end);
 	}
 	if (o->m.model != PET_2001) {
