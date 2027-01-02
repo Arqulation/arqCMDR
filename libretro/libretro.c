@@ -34,7 +34,7 @@ static retro_input_state_t input_state_cb;
 static retro_log_printf_t logger;
 
 // The computers, and the one that's on
-static const struct Machine* const machines[] = { &machineC64, &machineVic20, &machineC128, &machinePlus4, &machineC16 };
+static const struct Machine* const machines[] = { &machineC64, &machineVic20, &machineC128, &machinePlus4, &machineC16, &machinePet };
 enum { MACHINES = sizeof(machines) / sizeof(*machines) };
 static const struct Machine* machine = &machineC64;
 const struct Machine* coreMachine(void) { return machine; }
@@ -76,7 +76,12 @@ static const struct KeysName keyNames[] = {
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_cmdr_machine", "Computer", NULL,
 		"Auto: the one the game is for, by its file or the name of its folder. Applies to the next game that's loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "c64", "C64" }, { "vic20", "VIC-20" }, { "c128", "C128" }, { "plus4", "Plus/4" }, { "c16", "C16 with 16 KB" }, { NULL, NULL } }, "auto" },
+		NULL, "system", { { "auto", "Auto" }, { "c64", "C64" }, { "vic20", "VIC-20" }, { "c128", "C128" }, { "plus4", "Plus/4" }, { "c16", "C16 with 16 KB" }, { "pet", "PET" }, { NULL, NULL } }, "auto" },
+	{ "arq_cmdr_pet_model", "PET Model", NULL,
+		"Auto: the 8032, which has 80 columns, for a program made for it, the 4032 for one that uses BASIC 4's words, and the 3032 for the others. "
+		"Applies to the next game that's loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "2001", "PET 2001 (BASIC 1)" }, { "3032", "CBM 3032 (BASIC 2)" }, { "4032", "CBM 4032 (BASIC 4)" },
+			{ "8032", "CBM 8032 (80 Columns)" }, { NULL, NULL } }, "auto" },
 	{ "arq_cmdr_vic20_memory", "VIC-20 Memory", NULL,
 		"RAM beyond the VIC-20's own 5 KB. Auto: what a program needs, by where it loads, and none for a cartridge, a tape or a disk. "
 		"Applies to the next game that's loaded.",
@@ -377,8 +382,8 @@ static void getGeometry(struct retro_game_geometry* g) {
 	memset(g, 0, sizeof(*g));
 	g->base_width = showWidth;
 	g->base_height = showHeight;
-	g->max_width = machine == &machineC128 ? DOTS_MOST : VIC2_DOTS;
-	g->max_height = machine == &machineC128 ? ROWS_MOST : (int) TED_ROWS_MOST > (int) VIC2_ROWS_MOST ? (int) TED_ROWS_MOST : (int) VIC2_ROWS_MOST;
+	g->max_width = machine == &machineC128 || machine == &machinePet ? DOTS_MOST : VIC2_DOTS;
+	g->max_height = machine == &machineC128 || machine == &machinePet ? ROWS_MOST : (int) TED_ROWS_MOST > (int) VIC2_ROWS_MOST ? (int) TED_ROWS_MOST : (int) VIC2_ROWS_MOST;
 	struct MachinePicture p;
 	machine->picture(&p);
 	g->aspect_ratio = (float) (g->base_width * p.aspect / g->base_height);
@@ -914,6 +919,11 @@ static void readMemory(void) {
 	static const struct { const char* name; int blocks; } sizes[] = {
 		{ "none", 0 }, { "3k", VIC20_3K }, { "8k", VIC20_8K }, { "16k", VIC20_BLOCK1 | VIC20_BLOCK2 }, { "24k", VIC20_24K }, { "35k", VIC20_ALL },
 	};
+	static const char* const models[] = { "2001", "3032", "4032", "8032" };
+	petModel = -1;
+	for (int n = 0; n < 4; n++) {
+		petModel = optionIs(environ_cb, "arq_cmdr_pet_model", models[n]) ? n : petModel;
+	}
 	vic20Memory = -1;
 	for (size_t n = 0; n < sizeof(sizes) / sizeof(*sizes); n++) {
 		vic20Memory = optionIs(environ_cb, "arq_cmdr_vic20_memory", sizes[n].name) ? sizes[n].blocks : vic20Memory;

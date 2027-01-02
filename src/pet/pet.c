@@ -56,8 +56,11 @@ static void speaks(struct Pet* o, bool level, int at) {
 
 static uint8_t viaB(struct Pet* o);
 
+static inline uint8_t viaA(struct Pet* o) { return o->m.stick; }
+
 #define M6522_NAME(x) via##x
 #define M6522_BUS struct Pet
+#define M6522_PORT_A_IN(o) viaA(o)
 #define M6522_PORT_B_IN(o) viaB(o)
 #define M6522_CB2_OUT(o, l, at) speaks(o, l, at)
 #include "m6522.inc"
@@ -118,7 +121,7 @@ static inline void counters(struct Pet* o) {
 	if (m->line < SHOWN_LINES && m->column < SHOWN_COLUMNS && o->draw) {
 		// (The first ones are dark while their 6520 says so)
 		bool const dark = m->model == PET_2001 && m->pia[KEYBOARD][M6520_A].c2 && m->pia[KEYBOARD][M6520_A].control & M6520_C2_OUT;
-		uint8_t* const to = o->picture[m->line] + m->column * 8;
+		uint8_t* const to = o->picture[PET_BORDER + m->line] + PET_BORDER + m->column * 8;
 		if (dark) {
 			memset(to, 0, 8);
 		} else {
@@ -149,8 +152,9 @@ static inline void crtc(struct Pet* o) {
 		if (y < PET_LINES_MOST && x < SHOWN_COLUMNS) {
 			unsigned const at = (c->ma & 0x3FF) * 2;
 			bool const set = viaOutCa2(&m->via);
-			character(o, o->picture[y] + x * 16, m->screen[at], c->line, set, !(c->ma & NOT_TURNED));
-			character(o, o->picture[y] + x * 16 + 8, m->screen[at + 1], c->line, set, !(c->ma & NOT_TURNED));
+			uint8_t* const to = o->picture[PET_BORDER + y] + PET_BORDER + x * 16;
+			character(o, to, m->screen[at], c->line, set, !(c->ma & NOT_TURNED));
+			character(o, to + 8, m->screen[at + 1], c->line, set, !(c->ma & NOT_TURNED));
 		}
 	}
 	if (was != (c->vsync != 0)) {
@@ -185,6 +189,8 @@ static __attribute__((noinline)) uint8_t readIo(struct Pet* o, unsigned a) {
 		v &= m6520Read(&m->pia[IEEE][half], half, a & 1, half ? 0xFF : m6520Out(&m->pia[IEEE][M6520_B])), anyone = true;
 	}
 	if (a & AT_VIA) {
+		enum { PORT_A = 1, PORT_A_TOO = 15 };
+		m->stickReads = (a & 15) == PORT_A || (a & 15) == PORT_A_TOO ? 0 : m->stickReads;
 		v &= viaRead(o, &m->via, a & 15), anyone = true;
 	}
 	if (a & AT_CRTC && m->model == PET_8032) {
@@ -308,6 +314,7 @@ void petPower(struct Pet* o) {
 	memset(m->screen, ' ', sizeof(m->screen));
 	memset(o->picture, 0, sizeof(o->picture));
 	m->sampleAt = PET_SAMPLE_CYCLES;
+	m->stick = m->stickReads = 255;
 	viaPower(&m->via);
 	mc6845Power(&m->crtc, MC6845_UM6845R);
 	o->deck.hz = PET_HZ;
@@ -345,6 +352,21 @@ static void typeNext(struct Pet* o) {
 	}
 }
 
+// As LOAD does: each line's link is made again, since some programs were saved on a computer that has BASIC elsewhere
+static void relink(uint8_t* ram, unsigned at, unsigned end) {
+	while (at + 4 < end && ram[at + 1]) {
+		unsigned next = at + 4;
+		while (next < end && ram[next]) {
+			next++;
+		}
+		if (++next > end) {
+			return;
+		}
+		ram[at] = (uint8_t) next, ram[at + 1] = (uint8_t) (next >> 8);
+		at = next;
+	}
+}
+
 static bool program(struct Pet* o) {
 	enum { BASIC = 0x401 };
 	size_t const size = o->programSize;
@@ -356,6 +378,9 @@ static bool program(struct Pet* o) {
 	for (unsigned n = 0; end > BASIC && n < 3; n++) {
 		o->m.ram[placesOf(o)->ends + n * 2] = (uint8_t) end;
 		o->m.ram[placesOf(o)->ends + n * 2 + 1] = (uint8_t) (end >> 8);
+	}
+	if (at == BASIC) {
+		relink(o->m.ram, BASIC, end);
 	}
 	if (o->m.model != PET_2001) {
 		o->m.ram[0xC9] = (uint8_t) end, o->m.ram[0xCA] = (uint8_t) (end >> 8);  // (a packed one looks where LOAD has come to)
@@ -390,6 +415,10 @@ void petFrame(struct Pet* o) {
 	uint64_t const latest = m->clock + LATEST;
 	o->samples = 0;
 	m->over = 0;
+	m->stickReads += m->stickReads < 255;
+	if (m->model == PET_8032 && o->draw) {
+		memset(o->picture, 0, sizeof(o->picture));
+	}
 	while (!m->over && m->clock < latest) {
 #ifdef PET_TRACE
 		PET_TRACE(o);
@@ -415,6 +444,14 @@ void petKey(struct Pet* o, unsigned at, bool held) {
 		uint8_t* const line = &o->m.keys[at >> 3];
 		*line = (uint8_t) (held ? *line | bit : *line & ~bit);
 	}
+}
+
+// Up, down, left and right are a joystick's four lines, and its button pulls up and down low at once, going by what the games look for
+void petPads(struct Pet* o, uint8_t first, uint8_t second) {
+	uint8_t const a = first & C64_FIRE ? first | C64_UP | C64_DOWN : first, b = second & C64_FIRE ? second | C64_UP | C64_DOWN : second;
+	viaSync(o);
+	o->m.stick = (uint8_t) ~((a & 15) | (b & 15) << 4);
+	plan(o);
 }
 
 void petTape(struct Pet* o, const struct ArqTape* tape) {

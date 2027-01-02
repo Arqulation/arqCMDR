@@ -41,6 +41,8 @@ struct PetMachine {
 	uint8_t model;
 	uint8_t bus;
 	uint8_t speaker;           // the line's level
+	uint8_t stick;             // the 6522's port A, where owners wired joysticks: a 0 is held
+	uint8_t stickReads;        // frames since that was read, up to 255
 	uint8_t keys[PET_ROWS];
 	uint8_t started, asks, turned;
 	char typed[16];
@@ -59,7 +61,7 @@ struct Pet {
 	size_t programSize;
 	unsigned startsAt;
 	bool draw;
-	uint8_t picture[PET_LINES_MOST][PET_DOTS];  // 1 where it's lit
+	uint8_t picture[PET_LINES_MOST + 2 * PET_BORDER][PET_DOTS + 2 * PET_BORDER];  // 1 where it's lit; the first line and dot are after a border
 	int16_t sound[C64_SOUND_MOST];
 	size_t samples;
 	const uint8_t* reads[32];  // what the CPU reads in each 2 KB; NULL is the inputs and outputs, or nothing
@@ -78,6 +80,9 @@ static inline unsigned petColumns(const struct Pet* o) { return o->m.model == PE
 unsigned petLines(const struct Pet* o);      // of the picture, without a border
 // A key by its place: the line it's on times 8, and its bit
 void petKey(struct Pet* o, unsigned at, bool held);
+// Two joysticks' lines as enum C64_UP has them, and whether the program looks for them
+void petPads(struct Pet* o, uint8_t first, uint8_t second);
+static inline bool petWantsStick(const struct Pet* o) { return o->m.stickReads < 30; }
 bool petReady(const struct Pet* o);
 void petType(struct Pet* o, const char* text);
 void petTape(struct Pet* o, const struct ArqTape* tape);

@@ -97,7 +97,7 @@ struct Machine {
 	size_t ramSize;
 };
 
-extern const struct Machine machineC64, machineVic20, machineC128, machinePlus4, machineC16;
+extern const struct Machine machineC64, machineVic20, machineC128, machinePlus4, machineC16, machinePet;
 // The one the core has on (libretro.c)
 const struct Machine* coreMachine(void);
 #if !C64_IS_128  // (c128.h gives its names to the C128)
@@ -106,6 +106,8 @@ extern struct C64 c64;
 #endif
 // The VIC-20's memory beyond its own, for the next time it's opened: a set of VIC20_3K and so on, or -1 for what the game wants
 extern int vic20Memory;
+// The PET's model (enum PetModel), for the next time it's opened, or -1 for what the game wants
+extern int petModel;
 // The C128's 40/80 DISPLAY key is down, for the next time it's switched on
 extern bool c128Wide;
 // The C128's own keys, by the names of its enum (c128.h), which the frontend's side can't include

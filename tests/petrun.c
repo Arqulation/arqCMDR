@@ -39,7 +39,7 @@ static void picture(const struct Pet* o, const char* name, unsigned frame) {
 	char path[1024];
 	snprintf(path, sizeof(path), "%s-%06u.ppm", name, frame);
 	FILE* const f = fopen(path, "wb");
-	unsigned const w = petColumns(o) * 8, h = petLines(o);
+	unsigned const w = petColumns(o) * 8 + 2 * PET_BORDER, h = petLines(o) + 2 * PET_BORDER;
 	fprintf(f, "P6\n%u %u\n255\n", w, h);
 	for (unsigned y = 0; y < h; y++) {
 		for (unsigned x = 0; x < w; x++) {
