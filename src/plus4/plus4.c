@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "plus4.h"
+#include "start.h"
 
 #include <string.h>
 
@@ -297,6 +298,16 @@ static bool program(struct Plus4* o) {
 	for (unsigned a = at; a < end; a++) {
 		o->m.ram[a & o->mask] = o->program[2 + a - at];
 	}
+	// (Some copies have lost the link from their first line to the next, and BASIC takes them for empty. It's put back where that line is a SYS)
+	enum { SYS = 0x9E, LINK = BASIC, TOKEN = BASIC + 4, LONGEST = 80 };
+	uint8_t* const ram = o->m.ram;
+	if (at == BASIC && size > LONGEST && !ram[LINK] && !ram[LINK + 1] && ram[TOKEN] == SYS) {
+		unsigned a = TOKEN;
+		while (ram[a] && a < TOKEN + LONGEST) {
+			a++;
+		}
+		ram[LINK] = (uint8_t) (a + 1), ram[LINK + 1] = (uint8_t) ((a + 1) >> 8);
+	}
 	static const uint8_t ends[] = { 0x2D, 0x2F, 0x31, 0x9D };
 	for (unsigned n = 0; at == BASIC && n < sizeof(ends); n++) {
 		o->m.ram[ends[n]] = (uint8_t) end;
@@ -305,27 +316,38 @@ static bool program(struct Plus4* o) {
 	return true;
 }
 
+enum { FRESH, LOADED, STARTED };  // how far starting the game is
+
 static void autostart(struct Plus4* o) {
-	enum { FRESH, LOADED, DONE, DRIVE_STARTS = 2600000 };
+	enum { DRIVE_STARTS = 2600000 };
 	struct Plus4Machine* const m = &o->m;
 	bool const disk = o->drive.rom && o->drive.disk && !o->program && !o->deck.tape;
 	if (disk && m->clock < DRIVE_STARTS) {
 		return;  // (the drive tests itself for a second, and doesn't listen before that)
 	}
-	if (m->started == DONE || !(o->program || o->deck.tape || disk) || !plus4Ready(o)) {
+	if (m->started == STARTED || !(o->program || o->deck.tape || disk) || !plus4Ready(o)) {
+		return;
+	}
+	// (A program that has started itself and asks something isn't to get a RUN for an answer: BASIC has FF for its line's number when it runs none)
+	enum { LINE_HIGH = 0x3A };
+	if (m->ram[LINE_HIGH] != 0xFF) {
 		return;
 	}
 	if (o->program) {
 		if (program(o)) {
 			plus4Type(o, "RUN\r");
 		}
-		m->started = DONE;
+		m->started = STARTED;
 	} else if (disk) {
-		plus4Type(o, m->started == FRESH ? "L\xCF\"*\",8,1\r" : "RUN\r");
+		// (BASIC's own goes to where BASIC is here, wherever it was saved from)
+		unsigned const at = m->started == FRESH ? diskLoadsAt(o->drive.disk) : 0;
+		bool const basic = at == 0x0401 || at == 0x0801 || at == 0x1001 || at == 0x1201 || at == 0x1C01;
+		plus4Type(o, m->started != FRESH ? "RUN\r" : basic ? "L\xCF\"*\",8\r" : "L\xCF\"*\",8,1\r");
 		m->started++;
 	} else {
-		plus4Type(o, "LOAD\rRUN\r");
-		m->started = DONE;
+		plus4Type(o, m->started == FRESH ? "LOAD\r" : "RUN\r");
+		m->asks = 1;  // (and then for PLAY)
+		m->started++;
 	}
 }
 
@@ -343,11 +365,19 @@ void plus4Frame(struct Plus4* o) {
 	struct Plus4Machine* const m = &o->m;
 	o->samples = 0;
 	uint64_t const latest = m->clock + 2 * 312 * (TED_LINE_DOTS / 4);
+	// What's typed for the player comes when the KERNAL has just looked at the keyboard (from line 204 on), as a real key does: some programs
+	// have only the time from there to the next interrupt
+	enum { TYPES = 222 };
+	bool types = o->autostart && m->started < STARTED;
 	while (!m->ted.frame && m->clock < latest) {
 #ifdef PLUS4_TRACE
 		PLUS4_TRACE(o);
 #endif
 		c7501Step(o, &m->cpu);
+		if (__builtin_expect(types, 0) && m->ted.line == TYPES) {
+			types = false;
+			autostart(o);
+		}
 	}
 	m->ted.frame = 0;
 	m->frame++;
@@ -356,9 +386,6 @@ void plus4Frame(struct Plus4* o) {
 	}
 	if (o->deck.tape && !m->deck.play && !m->deck.over) {
 		pressPlay(o);
-	}
-	if (o->autostart) {
-		autostart(o);
 	}
 }
 
