@@ -1,0 +1,173 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// What the C128's board has over the C64's: c64.c takes this in when it's made for a C128 (c128.c). In C64 mode it's the C64's code that
+// runs, in C128 mode the accesses are these. After the C128 Programmer's Reference Guide, chapters 13 and 16; what it leaves open is marked as assumed
+
+static bool is64(const struct C64* o) { return o->m.mmu.mode & MMU_C64; }
+
+// What's outside on the MMU's lines, high where nothing pulls them down
+static uint8_t mmuLines(const struct C64Machine* m) {
+	return (uint8_t) ((m->cart.lines & CART_GAME ? MMU_GAME : 0) | (m->cart.lines & CART_EXROM ? MMU_EXROM : 0) | (m->wide ? 0 : MMU_40_COLUMNS));
+}
+
+// What's in each 256 bytes; NULL is not memory, or some of it isn't
+static void map128(struct C64* o) {
+	struct C64Machine* const m = &o->m;
+	const struct C64Roms* const r = &o->roms;
+	for (unsigned n = 0; n < 256; n++) {
+		unsigned const a = n << 8;
+		uint8_t* const ram = m->ram + mmuRam(&m->mmu, a);
+		const uint8_t* page = ram;
+		uint8_t* to = ram;
+		switch (mmuWhat(&m->mmu, a)) {
+		case MMU_RAM: break;
+		case MMU_IO: page = NULL, to = NULL; break;
+		case MMU_ITSELF: break;
+		case MMU_BASIC_LOW: page = r->basicLow + (a - 0x4000); break;
+		case MMU_BASIC_HIGH: page = r->basicHigh + (a - 0x8000); break;
+		case MMU_KERNAL: page = r->kernal128 + (a - 0xC000); break;
+		case MMU_CHARS: page = r->chars + 0x1000 + (a & 0xFFF); break;
+		case MMU_INTERNAL: page = r->internal ? r->internal + (a - 0x8000) : NULL; break;
+		case MMU_EXTERNAL: page = r->external ? r->external + (a - 0x8000) : NULL; break;
+		}
+		o->pages[n] = page, o->pagesTo[n] = to;
+	}
+	// (The last page is the MMU's own at its start: what's behind that)
+	enum MmuWhat const last = mmuWhat(&m->mmu, 0xFF05);
+	o->lastPage = last == MMU_RAM ? m->ram + mmuRam(&m->mmu, 0xFF00) : last == MMU_KERNAL ? r->kernal128 + 0x3F00
+		: last == MMU_INTERNAL && r->internal ? r->internal + 0x7F00 : last == MMU_EXTERNAL && r->external ? r->external + 0x7F00 : NULL;
+	o->pages[0xFF] = NULL, o->lastTo = o->pagesTo[0xFF], o->pagesTo[0xFF] = NULL;
+	// The VIC-II has one of the two banks, and the characters in any 16 KB of it
+	unsigned const bank = ~ciaPortA(&m->cia[1]) & 3;
+	const uint8_t* const sees = m->ram + mmuVicBank(&m->mmu) + 0x4000 * bank;
+	for (unsigned n = 0; n < 4; n++) {
+		o->vicReads[n] = sees + 0x1000 * n;
+	}
+	unsigned const port = portPins(o);
+	if (!(port & 4)) {
+		o->vicReads[1] = r->chars + 0x1000;
+	}
+	// And two lots of colors, one for the CPU and one for the VIC-II, by the lines that pick the ROMs in C64 mode
+	o->colorCpu = m->color + (port & 1 ? 0x400 : 0), o->colorVic = m->color + (port & 2 ? 0x400 : 0);
+}
+
+// The registers that only the C128 has. False where the address is one the C64 has too
+static bool readMore(struct C64* o, unsigned a, uint8_t* v) {
+	struct C64Machine* const m = &o->m;
+	switch (a >> 8 & 15) {
+	case 0: case 1: case 2: case 3:
+		if ((a & 63) == 0x2F || (a & 63) == 0x30) {
+			*v = a & 1 ? m->moreLines | 0xF8 : m->speed | 0xFC;
+			return true;
+		}
+		return false;
+	case 5: *v = is64(o) ? 0xFF : mmuRead(&m->mmu, a, mmuLines(m)); return true;
+	case 6: *v = vdcRead(&m->vdc, a, m->vic.raster < 51 || m->vic.raster > 250); return true;  // (its own timing: later)
+	case 7: *v = 0xFF; return true;
+	default: return false;
+	}
+}
+
+static bool writeMore(struct C64* o, unsigned a, uint8_t v) {
+	struct C64Machine* const m = &o->m;
+	switch (a >> 8 & 15) {
+	case 0: case 1: case 2: case 3:
+		if ((a & 63) == 0x2F) {
+			m->moreLines = v & 7;
+			keysChanged(o);
+			return true;
+		}
+		if ((a & 63) == 0x30) {
+			m->speed = v & 3;
+			return true;
+		}
+		return false;
+	case 5:
+		if (!is64(o)) {
+			mmuWrite(&m->mmu, a, v);
+			map(o);
+		}
+		return true;
+	case 6: vdcWrite(&m->vdc, a, v); return true;
+	case 7: o->told = (a & 0xFFF) == 0x7FF ? v : o->told; return true;
+	default: return false;
+	}
+}
+
+// An access of the CPU's at 2 MHz, when it has the VIC-II's half of the cycle too. The chips run at 1 MHz all the same, so one of theirs waits for a
+// whole cycle, and so does any while the VIC-II refreshes the memory
+static inline void tickFast(struct C64* o, bool chip) {
+	struct C64Machine* const m = &o->m;
+	enum { REFRESH = 11, REFRESHES = 5 };
+	if (chip || (unsigned) m->vic.cycle - REFRESH < REFRESHES) {
+		tick(o);
+		m->half = 0;
+	} else if (m->half) {
+		m->half = 0;
+	} else {
+		tick(o);
+		m->half = 1;
+	}
+}
+
+static uint8_t readRest(struct C64* o, unsigned a) {
+	struct C64Machine* const m = &o->m;
+	if (a >> 12 == 13) {
+		return readIo(o, a);
+	}
+	if (a >> 8 == 0xFF) {
+		return a < 0xFF05 ? mmuReadHigh(&m->mmu, a) : o->lastPage ? o->lastPage[a & 0xFF] : m->vic.bus;
+	}
+	return m->vic.bus;
+}
+
+static void writeRest(struct C64* o, unsigned a, uint8_t v) {
+	struct C64Machine* const m = &o->m;
+	if (a >> 12 == 13) {
+		writeIo(o, a, v);
+	} else if (a < 0xFF05) {
+		mmuWriteHigh(&m->mmu, a, v);
+		map(o);
+	} else if (o->lastTo) {
+		o->lastTo[a & 0xFF] = v;
+	}
+}
+
+static inline uint8_t read128(struct C64* o, unsigned a) {
+	struct C64Machine* const m = &o->m;
+	const uint8_t* const page = o->pages[a >> 8];
+	o->at = a;
+	if (m->speed & 1) {
+		tickFast(o, !page && a >> 12 == 13);
+	} else {
+		tick(o);
+		while (__builtin_expect(m->vic.ba, 0)) {
+			m->cpu.held = true;
+			c6510Sample(&m->cpu);
+			tick(o);
+		}
+	}
+	uint8_t const v = __builtin_expect(a < 2, 0) ? readPort(o, a) : __builtin_expect(page != NULL, 1) ? page[a & 0xFF] : readRest(o, a);
+	return m->cpuBus = v;
+}
+
+static inline void write128(struct C64* o, unsigned a, uint8_t v) {
+	struct C64Machine* const m = &o->m;
+	uint8_t* const page = o->pagesTo[a >> 8];
+	o->at = 0x10000u | v;
+	if (m->speed & 1) {
+		tickFast(o, !page && a >> 12 == 13);
+	} else {
+		tick(o);
+	}
+	m->cpuBus = v;
+	if (__builtin_expect(a < 2, 0)) {
+		writePort(o, a, v);
+	} else if (__builtin_expect(page != NULL, 1)) {
+		page[a & 0xFF] = v;
+	} else {
+		writeRest(o, a, v);
+	}
+}

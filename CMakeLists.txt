@@ -30,9 +30,9 @@ endif()
 add_subdirectory(arqulators)
 
 add_library(arq_cmdr STATIC src/c64/c64.c src/c64/cart.c src/c64/drive.c src/c64/keep.c src/c64/start.c src/c64/t64.c src/c64/machine.c
-	src/vic20/vic20.c src/vic20/machine.c src/deck.c src/palette.c)
+	src/vic20/vic20.c src/vic20/machine.c src/c128/c128.c src/c128/mmu.c src/c128/vdc.c src/deck.c src/palette.c)
 target_include_directories(arq_cmdr PUBLIC src src/c64 src/vic20)
-target_link_libraries(arq_cmdr PUBLIC arqulators-m6502 arqulators-m6522 arqulators-floppy arqulators-cia arqulators-vic2 arqulators-vic arqulators-sid arqulators-tape arqulators-common m)
+target_link_libraries(arq_cmdr PUBLIC arqulators-m6502 arqulators-z80 arqulators-m6522 arqulators-floppy arqulators-cia arqulators-vic2 arqulators-vic arqulators-sid arqulators-tape arqulators-common m)
 target_compile_options(arq_cmdr PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
@@ -70,6 +70,10 @@ endif()
 add_executable(coretest tests/coretest.c)
 target_include_directories(coretest PRIVATE arqulators/libretro)
 target_link_libraries(coretest ZLIB::ZLIB dl)
+
+# The C128 without a frontend
+add_executable(c128run tests/c128run.c)
+target_link_libraries(c128run arq_cmdr ZLIB::ZLIB)
 
 # The C128's MMU against its manual
 add_executable(mmutest tests/mmutest.c src/c128/mmu.c)

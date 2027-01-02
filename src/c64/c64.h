@@ -30,6 +30,10 @@ enum C64Video { C64_PAL, C64_NTSC, C64_NTSC_OLD, C64_PAL_N };
 enum { C64_BASIC_SIZE = 0x2000, C64_KERNAL_SIZE = 0x2000, C64_CHARS_SIZE = 0x1000 };
 struct C64Roms {
 	const uint8_t *basic, *kernal, *chars;
+#if C64_IS_128
+	const uint8_t *basicLow, *basicHigh, *kernal128;  // at 4000, 8000 and C000; chars has its own set after the C64's
+	const uint8_t *internal, *external;               // 32 KB at 8000, for a socket inside and a cartridge, or NULL
+#endif
 	uint16_t readyWait, readyWaitEnd;  // where the KERNAL's loop is that waits for a key, for our own ROMs; 0: where Commodore's is
 };
 
@@ -96,8 +100,22 @@ struct C64Machine {
 	uint64_t driveAt;          // how far the disk drive has been run
 	uint32_t frame;
 	uint8_t started;           // what was to be typed for the player has been
+#if C64_IS_128
+	struct Mmu mmu;
+	struct Z80 second;
+	struct Vdc vdc;
+	uint8_t zPart;             // what's left over of the Z80's clock
+	uint8_t waits;             // the 8502 hasn't had the bus since the reset
+	uint8_t speed, half;       // D030: 1 for 2 MHz; and whether the CPU has had the first half of this cycle
+	uint8_t moreLines;         // D02F: the lines K0 to K2
+	uint8_t moreKeys[3];
+	uint8_t caps, wide;        // the CAPS LOCK and 40/80 DISPLAY keys are down
+	uint8_t color[0x800];
+	uint8_t ram[0x20000];
+#else
 	uint8_t color[0x400];
 	uint8_t ram[0x10000];
+#endif
 	uint8_t typed;             // how much of the line that loads a disk's starter has been
 	uint8_t again;             // it's the second one that's loaded, as the first did nothing
 	uint8_t loadedTo[2];       // where the last LOAD ended when RUN was typed
@@ -129,6 +147,14 @@ struct C64 {
 	uint32_t at;               // the address the CPU reads, or 10000 and the byte it writes
 	int told;                  // what a test program last wrote to D7FF, where they give their result, or -1
 	uint64_t due;              // the first of the times above
+#if C64_IS_128
+	// The same for each 256 bytes in C128 mode, and the last page, which has the MMU in it
+	const uint8_t* pages[256];
+	uint8_t* pagesTo[256];
+	const uint8_t* lastPage;
+	uint8_t* lastTo;
+	uint8_t *colorCpu, *colorVic;
+#endif
 };
 
 void c64Init(struct C64* o);

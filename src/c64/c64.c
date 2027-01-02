@@ -38,7 +38,11 @@ unsigned c64Rows(const struct C64* o) { return vic2Rows(videos[o->video].vic); }
 // is pulled down
 static uint8_t portPins(const struct C64* o) {
 	const struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	uint8_t const outside = (uint8_t) (0x07 | (m->play ? 0 : SENSE) | (m->portHeld & 0x88) | (m->caps ? 0 : 0x40));
+#else
 	uint8_t const outside = (uint8_t) (0x07 | (m->play ? 0 : SENSE) | (m->portHeld & 0xC8));
+#endif
 	return (uint8_t) ((m->portOut & m->portWays) | (outside & ~m->portWays));
 }
 
@@ -47,9 +51,20 @@ static bool motorRuns(const struct C64Machine* m) { return !(m->portOut & m->por
 
 bool c64TapeRuns(const struct C64* o) { return o->tape && o->m.play && !o->m.tapeOver && motorRuns(&o->m); }
 
+#if C64_IS_128
+static void map128(struct C64* o);
+#endif
+
 // What's in each 4 KB, as the PLA has it
 static void map(struct C64* o) {
 	struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	if (!(m->mmu.mode & MMU_C64)) {
+		map128(o);
+		return;
+	}
+	o->colorCpu = o->colorVic = m->color + 0x400;
+#endif
 	unsigned const port = portPins(o);
 	bool const loram = port & 1, hiram = port & 2, charen = port & 4;
 	bool const game = m->cart.lines & CART_GAME, exrom = m->cart.lines & CART_EXROM;
@@ -258,6 +273,12 @@ static void sidSync(struct C64* o) {
 
 // What the CPU has on the bus as the chip runs: the byte it writes, or waits to read
 static uint8_t cpuShows(const struct C64* o) {
+#if C64_IS_128
+	if (!(o->m.mmu.mode & MMU_C64)) {
+		const uint8_t* const part = o->pages[o->at >> 8 & 255];
+		return o->at & 0x10000 ? (uint8_t) o->at : part ? part[o->at & 0xFF] : o->m.cpuBus;
+	}
+#endif
 	const uint8_t* const page = o->reads[o->at >> 12 & 15];
 	return o->at & 0x10000 ? (uint8_t) o->at : page ? page[o->at & 0xFFF] : o->m.cpuBus;
 }
@@ -265,7 +286,11 @@ static uint8_t cpuShows(const struct C64* o) {
 #define VIC2_NAME(x) vic##x
 #define VIC2_BUS struct C64
 #define VIC2_RD(o, a) ((o)->vicReads[(a) >> 12 & 3][(a) & 0xFFF])
+#if C64_IS_128
+#define VIC2_COLOR(o, a) ((o)->colorVic[a])
+#else
 #define VIC2_COLOR(o, a) ((o)->m.color[a])
+#endif
 #define VIC2_CPU(o) cpuShows(o)
 #define VIC2_ROW(o, row) ((o)->draw ? (o)->picture[row] : NULL)
 #include "vic2.inc"
@@ -286,6 +311,11 @@ static void keyLines(const struct C64Machine* m, uint8_t* a, uint8_t* b) {
 				lowB |= m->keys[n];
 			}
 		}
+#if C64_IS_128
+		for (unsigned n = 0; n < 3; n++) {
+			lowB |= m->moreLines >> n & 1 ? 0 : m->moreKeys[n];
+		}
+#endif
 	}
 	*a = (uint8_t) ~lowA, *b = (uint8_t) ~lowB;
 }
@@ -375,8 +405,27 @@ static void measurePots(struct C64Machine* m) {
 
 // --- The CPU's accesses
 
+#if C64_IS_128
+static inline void tick(struct C64* o);
+static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a);
+static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t v);
+static __attribute__((noinline)) void writePort(struct C64* o, unsigned a, uint8_t v);
+static __attribute__((noinline)) uint8_t readPort(struct C64* o, unsigned a);
+static inline void c6510Sample(struct M6502* c);
+#include "board.inc"
+#define COLORS(o) ((o)->colorCpu)
+#else
+#define COLORS(o) ((o)->m.color)
+#endif
+
 static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 	struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	uint8_t more;
+	if (readMore(o, a, &more)) {
+		return more;
+	}
+#endif
 	switch (a >> 8 & 15) {
 	case 0: case 1: case 2: case 3: return vicRead(&m->vic, a);
 	case 4: case 5: case 6: case 7:
@@ -387,7 +436,7 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 			m->potLooked = 4;
 		}
 		return sidRead(&m->sid, a);
-	case 8: case 9: case 10: case 11: return (uint8_t) (m->color[a & 0x3FF] | (m->vic.bus & 0xF0));
+	case 8: case 9: case 10: case 11: return (uint8_t) (COLORS(o)[a & 0x3FF] | (m->vic.bus & 0xF0));
 	case 12: case 13: {
 		unsigned const n = a >> 8 & 1, reg = a & 15;
 		ciaSync(m, n);
@@ -423,6 +472,11 @@ static __attribute__((noinline)) uint8_t readIo(struct C64* o, unsigned a) {
 
 static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t v) {
 	struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	if (writeMore(o, a, v)) {
+		return;
+	}
+#endif
 	switch (a >> 8 & 15) {
 	case 0: case 1: case 2: case 3: vicWrite(&m->vic, a, v); return;
 	case 4: case 5: case 6: case 7:
@@ -430,7 +484,7 @@ static __attribute__((noinline)) void writeIo(struct C64* o, unsigned a, uint8_t
 		sidWrite(&m->sid, a, v);
 		o->told = (a & 0xFFF) == 0x7FF ? v : o->told;
 		return;
-	case 8: case 9: case 10: case 11: m->color[a & 0x3FF] = v & 15; return;
+	case 8: case 9: case 10: case 11: COLORS(o)[a & 0x3FF] = v & 15; return;
 	case 12: case 13: {
 		unsigned const n = a >> 8 & 1, reg = a & 15;
 		ciaSync(m, n);
@@ -469,7 +523,11 @@ static __attribute__((noinline)) void writePort(struct C64* o, unsigned a, uint8
 	}
 	m->portHeld = (uint8_t) ((m->portOut & m->portWays) | (pins & ~m->portWays));
 	m->portFades = m->clock + PORT_HOLDS;
+#if C64_IS_128
+	m->ram[is64(o) ? a : mmuRam(&m->mmu, a)] = m->vic.bus;
+#else
 	m->ram[a] = m->vic.bus;
+#endif
 	tapePlan(o);
 	findDue(o);
 	map(o);
@@ -531,9 +589,22 @@ static bool wantsDongle(const struct C64* o) {
 
 static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 	struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	if (!is64(o)) {
+		return read128(o, a);
+	}
+	o->at = a;
+	if (m->speed & 1) {
+		tickFast(o, a >> 12 == 13 && o->io);
+	} else {
+		tick(o);
+	}
+	while (__builtin_expect(m->vic.ba && !(m->speed & 1), 0)) {
+#else
 	o->at = a;
 	tick(o);
 	while (__builtin_expect(m->vic.ba, 0)) {
+#endif
 		m->cpu.held = true;
 		c6510Sample(&m->cpu);  // (it goes on looking at the interrupts while it's held)
 		tick(o);
@@ -559,8 +630,21 @@ static inline uint8_t cpuRead(struct C64* o, unsigned a) {
 
 static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 	struct C64Machine* const m = &o->m;
+#if C64_IS_128
+	if (!is64(o)) {
+		write128(o, a, v);
+		return;
+	}
+	o->at = 0x10000u | v;
+	if (m->speed & 1) {
+		tickFast(o, a >> 12 == 13 && o->io);
+	} else {
+		tick(o);
+	}
+#else
 	o->at = 0x10000u | v;
 	tick(o);
+#endif
 	m->cpuBus = v;
 	uint8_t* const page = o->writes[a >> 12];
 	if (__builtin_expect(a < 2, 0)) {
@@ -587,6 +671,12 @@ static inline void cpuWrite(struct C64* o, unsigned a, uint8_t v) {
 #define M6502_ANE 0xEF
 #include "m6502.inc"
 
+#if C64_IS_128
+#include "second.inc"
+#else
+#define step(o) c6510Step(o, &(o)->m.cpu)
+#endif
+
 // --- The machine
 
 void c64Init(struct C64* o) {
@@ -600,7 +690,11 @@ void c64Init(struct C64* o) {
 void c64SetVideo(struct C64* o, enum C64Video video) { o->video = video; }
 
 bool c64Runs(const struct C64* o) {
+#if C64_IS_128
+	return o->roms.basic && o->roms.kernal && o->roms.chars && o->roms.basicLow && o->roms.basicHigh && o->roms.kernal128;
+#else
 	return (o->roms.basic && o->roms.kernal && o->roms.chars) || (o->cart.rom && o->cart.ultimax);
+#endif
 }
 
 static void restart(struct C64* o) {
@@ -609,6 +703,14 @@ static void restart(struct C64* o) {
 	ciaReset(&m->cia[1]);
 	sidReset(&m->sid);
 	cartReset(&o->cart, &m->cart);
+#if C64_IS_128
+	mmuReset(&m->mmu);
+	zBoard = o;
+	z80Reset();
+	m->zPart = m->speed = m->half = 0;
+	m->moreLines = 7;
+	m->waits = 1;
+#endif
 	m->portOut = 0x3F, m->portWays = 0;  // (a cartridge that makes them outputs before it writes them still sees itself)
 	m->nmiLine = 0;
 	m->cpu.irq = 0;
@@ -623,7 +725,9 @@ static void restart(struct C64* o) {
 	tapePlan(o);
 	findDue(o);
 	map(o);
+#if !C64_IS_128
 	c6510Reset(o, &m->cpu);
+#endif
 }
 
 void c64Power(struct C64* o) {
@@ -652,6 +756,11 @@ void c64Power(struct C64* o) {
 	m->todDue = videos[o->video].hz / videos[o->video].mains;
 	o->samples = 0;
 	drivePower(&o->drive, c64Hz(o));
+#if C64_IS_128
+	vdcPower(&m->vdc);
+	zBoard = o;
+	z80Power(MOSFET_NMOS);
+#endif
 	restart(o);
 }
 
@@ -672,6 +781,17 @@ bool c64Ready(const struct C64* o) {
 }
 
 void c64Type(struct C64* o, const char* text) {
+#if C64_IS_128
+	if (!is64(o)) {
+		enum { NDX = 0xD0, KEYD = 0x34A };
+		unsigned length = 0;
+		for (; text[length] && length < 10; length++) {
+			o->m.ram[KEYD + length] = (uint8_t) text[length];
+		}
+		o->m.ram[NDX] = (uint8_t) length;
+		return;
+	}
+#endif
 	unsigned n = 0;
 	for (; text[n] && n < 10; n++) {
 		o->m.ram[KEYS_AT + n] = (uint8_t) text[n];
@@ -795,7 +915,7 @@ static void autostart(struct C64* o) {
 	}
 }
 
-void c64Step(struct C64* o) { c6510Step(o, &o->m.cpu); }
+void c64Step(struct C64* o) { step(o); }
 
 void c64Frame(struct C64* o) {
 	struct C64Machine* const m = &o->m;
@@ -803,7 +923,7 @@ void c64Frame(struct C64* o) {
 	// (Never more than two frames' worth, whatever a save state holds)
 	uint64_t const latest = m->clock + 2 * 312 * 65;
 	while (!m->vic.frame && m->clock < latest) {
-		c6510Step(o, &m->cpu);
+		step(o);
 	}
 	m->vic.frame = 0;
 	m->frame++;
@@ -878,6 +998,13 @@ void c64Play(struct C64* o, bool down) {
 void c64Loaded(struct C64* o) {
 	struct C64Machine* const m = &o->m;
 	c6510Loaded(&m->cpu);
+#if C64_IS_128
+	mmuLoaded(&m->mmu);
+	vdcLoaded(&m->vdc);
+	zBoard = o;
+	z80Loaded();
+	m->zPart &= 1, m->speed &= 3, m->half &= 1, m->moreLines &= 7, m->waits = m->waits != 0, m->caps = m->caps != 0, m->wide = m->wide != 0;
+#endif
 	vicLoaded(&m->vic, videos[o->video].vic);
 	sidLoaded(&m->sid);
 	cartLoaded(&o->cart, &m->cart);
