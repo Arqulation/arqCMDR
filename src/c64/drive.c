@@ -89,14 +89,26 @@ static void ciaCatchUp(struct DriveState* s) {
 }
 #endif
 
+#if DRIVE_IS_1571
+// The CIA is left behind until it's looked at or due
+static void ciaPlan(struct Drive* d) {
+	uint32_t const next = ciaNext(&d->s.cia);
+	d->ciaDue = next == UINT32_MAX ? UINT64_MAX : d->s.ciaAt + next;
+}
+
+static void ciaSync(struct Drive* d) {
+	ciaCatchUp(&d->s);
+	ciaPlan(d);
+}
+#endif
+
 static void viaPlan(struct Drive* d) {
 	struct DriveState* const s = &d->s;
 	int const a = viaSerialNextEvent(&s->via[0]), b = viaDiskNextEvent(&s->via[1]);
 	s->viaDue = s->viaAt + (uint64_t) (a < b ? a : b);
 	s->cpu.irq = (uint8_t) (viaSerialIrq(&s->via[0]) | viaDiskIrq(&s->via[1]) << 1);
 #if DRIVE_IS_1571
-	uint32_t const next = ciaNext(&s->cia);
-	s->viaDue = next != UINT32_MAX && s->ciaAt + next < s->viaDue ? s->ciaAt + next : s->viaDue;
+	s->viaDue = d->ciaDue < s->viaDue ? d->ciaDue : s->viaDue;
 	s->cpu.irq |= (uint8_t) (s->cia.irq << 2);
 #endif
 }
@@ -106,7 +118,9 @@ static void viaSync(struct Drive* d) {
 	int const n = (int) (s->clock - s->viaAt);
 	s->viaAt = s->clock;
 #if DRIVE_IS_1571
-	ciaCatchUp(s);
+	if (s->sends || s->clock >= d->ciaDue) {
+		ciaSync(d);
+	}
 #endif
 	if (n > 0) {
 		viaSerialRun(d, &s->via[0], n);
@@ -168,11 +182,13 @@ void driveFast(struct Drive* d, const uint8_t* edges, unsigned count) {
 		return;
 	}
 	viaSync(d);
+	ciaSync(d);
 	for (unsigned n = 0; n < count; n++) {
 		ciaSp(&s->cia, edges[n] & FAST_DATA);
 		ciaCnt(&s->cia, edges[n] & FAST_CLOCK);
 	}
 	d->idle.moved = true;
+	ciaPlan(d);
 	viaPlan(d);
 }
 
@@ -261,6 +277,9 @@ void driveFlush(struct Drive* d) {
 	// The chips are left behind for as long as nothing comes of it. A state has them at the same time as the rest
 	if (d->rom) {
 		viaSync(d);
+#if DRIVE_IS_1571
+		ciaSync(d);
+#endif
 		viaPlan(d);
 	}
 }
@@ -424,6 +443,7 @@ static void sensesOut(struct Drive* d, uint8_t v) {
 	struct DriveState* const s = &d->s;
 	// (An input's line goes high)
 	uint8_t const side = v >> 2 & 1, fast = v >> 5 & 1;
+	ciaSync(d);
 	s->sends = (v & DIRECTION) != 0;
 	if (fast != s->fast) {
 		s->fast = fast;
@@ -471,7 +491,9 @@ static uint8_t moreRead(struct Drive* d, unsigned a) {
 		return wd179xRead(&s->wd, &drives, a & 3);
 	}
 	viaSync(d);
+	ciaSync(d);
 	uint8_t const v = ciaRead(&s->cia, a & 15);
+	ciaPlan(d);
 	viaPlan(d);
 	return v;
 }
@@ -486,7 +508,9 @@ static void moreWrite(struct Drive* d, unsigned a, uint8_t v) {
 		return;
 	}
 	viaSync(d);
+	ciaSync(d);
 	ciaWrite(&s->cia, a & 15, v);
+	ciaPlan(d);
 	viaPlan(d);
 }
 #endif
@@ -614,6 +638,7 @@ void drivePower(struct Drive* d, double computerHz) {
 	viaDiskPower(&s->via[1]);
 #if DRIVE_IS_1571
 	ciaPower(&s->cia, CIA_6526);
+	ciaPlan(d);
 #endif
 	seek(d);
 	driveReset(d);
@@ -827,5 +852,8 @@ void driveLoaded(struct Drive* d) {
 	} else {
 		s->fluxAt = NEVER;
 	}
+#if DRIVE_IS_1571
+	ciaPlan(d);
+#endif
 	viaPlan(d);
 }

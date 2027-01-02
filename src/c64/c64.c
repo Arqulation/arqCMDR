@@ -757,6 +757,9 @@ void c64Init(struct C64* o) {
 	o->cart.start = CART_OFF;
 	o->told = -1;
 	o->draw = o->autostart = true;
+#if C64_IS_128
+	o->drawWide = true;
+#endif
 }
 
 void c64SetVideo(struct C64* o, enum C64Video video) { o->video = video; }

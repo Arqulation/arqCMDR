@@ -35,6 +35,10 @@ A cartridge's file ends in where it goes in memory, as `.a0` or `.60`, and an ar
 that doesn't start by itself is started with the SYS in its name, as `(SYS 32592)`. "VIC-20 Memory" (Core Options > System) adds
 RAM; on Auto a program gets what it needs by where it loads.
 
+## C128 cartridges
+
+A cartridge for the C128's own mode is a `.crt`, or a plain ROM file (`.bin`) of up to 32 KB. Ones that switch between banks don't work yet.
+
 ## Controls
 
 Each controller is a joystick: the D-pad or the left stick, with A to fire. The left stick is a paddle instead in a game

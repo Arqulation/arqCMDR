@@ -124,8 +124,13 @@ static void power(void) {
 	c128Power(&c128);
 }
 
+// Whether the KERNAL's text goes to the 80-column screen (its flag at D7)
+static bool wide(void) { return !(c128.m.mmu.mode & MMU_C64) && c128.m.ram[0xD7] & 0x80; }
+
 static void frame(bool draw) {
-	c128.draw = draw;
+	// (Only the screen that's shown)
+	c128.draw = draw && !wide();
+	c128.drawWide = draw && wide();
 	c128Frame(&c128);
 }
 
@@ -136,9 +141,6 @@ static const int16_t* sound(size_t* samples) {
 	*samples = c128.samples;
 	return c128.sound;
 }
-
-// Whether the KERNAL's text goes to the 80-column screen (its flag at D7)
-static bool wide(void) { return !(c128.m.mmu.mode & MMU_C64) && c128.m.ram[0xD7] & 0x80; }
 
 static void pictureWide(struct MachinePicture* out) {
 	struct VdcShown s = vdcShown(&c128.m.vdc);
