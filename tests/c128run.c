@@ -212,9 +212,11 @@ int main(int argc, char** argv) {
 			o.m = kept, o.drive.s = drive;
 			c128Loaded(&o);
 		}
+		o.drawWide = wide || every;  // (as in the core, which draws the screen that's shown)
 		c128Frame(&o);
 		if (hashes) {
 			hash = hash * 31 + arqCrc32((const uint8_t*) o.picture, sizeof(o.picture)) + 7 * arqCrc32((const uint8_t*) o.sound, o.samples * 2);
+			hash += wide ? 3 * arqCrc32(o.wide[0], sizeof(o.wide)) : 0;
 		}
 		if (every && !((frame + 1) % every)) {
 			picture(&o, name, frame + 1);

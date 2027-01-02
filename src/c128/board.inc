@@ -76,7 +76,7 @@ static void mapMoved(struct C64* o) {
 
 static void vdcSync(struct C64* o) {
 	struct C64Machine* const m = &o->m;
-	vdcRun(&m->vdc, (uint32_t) (m->clock - m->vdcAt), videos[o->video].hz, o->draw ? o->wide[0] : NULL);
+	vdcRun(&m->vdc, (uint32_t) (m->clock - m->vdcAt), videos[o->video].hz, o->drawWide ? o->wide[0] : NULL);
 	m->vdcAt = m->clock;
 }
 
