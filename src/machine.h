@@ -96,7 +96,7 @@ struct Machine {
 	size_t ramSize;
 };
 
-extern const struct Machine machineC64, machineVic20, machineC128;
+extern const struct Machine machineC64, machineVic20, machineC128, machinePlus4, machineC16;
 // The one the core has on (libretro.c)
 const struct Machine* coreMachine(void);
 #if !C64_IS_128  // (c128.h gives its names to the C128)

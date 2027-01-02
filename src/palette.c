@@ -48,3 +48,21 @@ void paletteVdc(uint32_t out[16]) {
 		out[i] = ((i & 8 ? 0xAA : 0) + light) << 16 | (green + light) << 8 | ((i & 2 ? 0xAA : 0) + light);
 	}
 }
+
+// The TED's are 15 hues, each at eight levels of brightness, and black, which has one. The data sheet names them; their angles are set by eye after
+// those names
+void paletteTed(uint32_t out[128]) {
+	static const double level[8] = { 0.17, 0.21, 0.26, 0.31, 0.43, 0.56, 0.71, 1.0 };
+	// Black, white, red, cyan, purple, green, blue, yellow, orange, brown, yellow-green, pink, blue-green, light blue, dark blue, light green
+	static const int16_t angles[16] = { -1, -1, 110, 290, 55, 235, 350, 172, 130, 148, 200, 80, 262, 325, 10, 218 };
+	for (unsigned i = 0; i < 128; i++) {
+		int const hue = angles[i & 15];
+		double const y = i & 15 ? level[i >> 4] : 0, angle = hue * 3.14159265358979 / 180, strength = hue < 0 ? 0 : 0.15;
+		double const u = strength * cos(angle), v = strength * sin(angle) * 1.4;
+		double const rgb[3] = { y + 1.140 * v, y - 0.395 * u - 0.581 * v, y + 2.032 * u };
+		out[i] = 0;
+		for (int n = 0; n < 3; n++) {
+			out[i] = out[i] << 8 | (uint32_t) lrint(255.0 * (rgb[n] < 0 ? 0 : rgb[n] > 1 ? 1 : rgb[n]));
+		}
+	}
+}
